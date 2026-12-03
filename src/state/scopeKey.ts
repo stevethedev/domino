@@ -1,4 +1,4 @@
-import { siteKindOf, type DominoConfig, type SiteConfig } from "../config/types";
+import { limitsOf, siteKindOf, type DominoConfig, type SiteConfig } from "../config/types";
 import type { Scope } from "../data/MultiSiteLoader";
 
 /**
@@ -30,13 +30,14 @@ export const scopeKeyOf = (sites: readonly SiteConfig[], scope: Scope): string =
  * Everything a load's result depends on: the scope, where the data comes from, and each selected
  * site's address, account and filter. Every configured site's address and filter count too: links
  * are matched to sites by URL, and on an address several sites share, by whose filter covers the
- * ticket (src/data/siteScope.ts). Labels, colours and default selections don't count: changing them
+ * ticket (src/data/siteScope.ts). So do the limits: a scope too big for one may fit another. Labels, colours and default selections don't count: changing them
  * redraws the graph without loading it again.
  */
 export function loadKeyOf(config: DominoConfig, selected: readonly SiteConfig[], scope: Scope): string {
   return JSON.stringify({
     scope: scopeKeyOf(selected, scope),
     backend: config.backend,
+    limits: limitsOf(config),
     selected: selected.map((s) => [s.id, s.baseUrl, s.auth, s.baseJql ?? "", s.cloudId ?? ""]),
     all: config.sites.map((s) => [s.id, s.baseUrl, s.baseJql ?? ""]),
   });

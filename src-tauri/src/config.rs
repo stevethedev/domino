@@ -80,6 +80,42 @@ pub(crate) struct DominoConfig {
     pub default_site_ids: Vec<String>,
     #[serde(default)]
     pub backend: BackendKind,
+    /// How many tickets a load may bring in. Left out of the file while it holds the defaults.
+    #[serde(default, skip_serializing_if = "Limits::is_default")]
+    pub limits: Limits,
+}
+
+/// How many tickets a load may bring in. Out-of-range values are clamped by `validated`, not rejected:
+/// a typo here shouldn't cost the user their sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Limits {
+    /// The most tickets a scope may draw (loaded tickets plus the ones they link to).
+    pub max_tickets: u32,
+    /// How many tickets a query over `max_tickets` is searched for on each site, to count them.
+    pub max_overview_tickets: u32,
+}
+
+impl Limits {
+    pub(crate) const MAX_TICKETS: std::ops::RangeInclusive<u32> = 10..=2000;
+    pub(crate) const MAX_OVERVIEW_TICKETS: u32 = 10_000;
+
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Within range, and the overview at least as large as a load.
+    fn clamped(self) -> Self {
+        let max_tickets = self.max_tickets.clamp(*Self::MAX_TICKETS.start(), *Self::MAX_TICKETS.end());
+        Self { max_tickets, max_overview_tickets: self.max_overview_tickets.clamp(max_tickets, Self::MAX_OVERVIEW_TICKETS) }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { max_tickets: 300, max_overview_tickets: 2000 }
+    }
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
@@ -176,6 +212,7 @@ impl DominoConfig {
             }
         }
         self.default_site_ids.retain(|id| ids.contains(id));
+        self.limits = self.limits.clamped();
         Ok(self)
     }
 
@@ -199,7 +236,9 @@ impl ConfigHandle {
     pub(crate) fn load(file: ConfigFile) -> Self {
         let (config, problem) = match file.load() {
             Ok(c) => (c, None),
-            Err(e) => (DominoConfig { sites: vec![], default_site_ids: vec![], backend: BackendKind::Jira }, Some(e)),
+            Err(e) => {
+                (DominoConfig { sites: vec![], default_site_ids: vec![], backend: BackendKind::Jira, limits: Limits::default() }, Some(e))
+            }
         };
         Self { file, current: Mutex::new(config), problem: Mutex::new(problem) }
     }
@@ -236,7 +275,7 @@ impl ConfigHandle {
                 Some(set_aside(&staged).map_err(|e| put_back(&staged, path, e))?)
             }
         };
-        let empty = DominoConfig { sites: vec![], default_site_ids: vec![], backend: BackendKind::Jira };
+        let empty = DominoConfig { sites: vec![], default_site_ids: vec![], backend: BackendKind::Jira, limits: Limits::default() };
         if let Err(e) = self.file.create(&empty) {
             return Err(match (&aside, e.kind()) {
                 (aside, std::io::ErrorKind::AlreadyExists) => format!(
@@ -588,6 +627,26 @@ mod tests {
     }
 
     #[test]
+    fn limits_default_stay_out_of_the_file_and_are_clamped() {
+        let cfg = seed();
+        assert_eq!(cfg.limits, Limits::default());
+        assert!(serde_json::to_value(&cfg).unwrap().get("limits").is_none(), "older builds must still read the file");
+
+        let mut v = serde_json::to_value(&cfg).unwrap();
+        v["limits"] = serde_json::json!({ "maxTickets": 500 });
+        let cfg: DominoConfig = serde_json::from_value(v).unwrap();
+        assert_eq!(cfg.limits, Limits { max_tickets: 500, max_overview_tickets: 2000 });
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["limits"], serde_json::json!({ "maxTickets": 500, "maxOverviewTickets": 2000 }));
+
+        let mut c = seed();
+        c.limits = Limits { max_tickets: 1, max_overview_tickets: 99_999 };
+        assert_eq!(c.validated().unwrap().limits, Limits { max_tickets: 10, max_overview_tickets: 10_000 });
+        let mut c = seed();
+        c.limits = Limits { max_tickets: 5000, max_overview_tickets: 100 };
+        assert_eq!(c.validated().unwrap().limits, Limits { max_tickets: 2000, max_overview_tickets: 2000 });
+    }
+
+    #[test]
     fn backend_defaults_to_mock_and_round_trips() {
         let cfg = seed();
         assert_eq!(cfg.backend, BackendKind::Mock);
@@ -706,7 +765,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = ConfigFile::new(dir.path());
         fs::write(&file.path, "fixed in an editor").unwrap();
-        let empty = DominoConfig { sites: vec![], default_site_ids: vec![], backend: BackendKind::Jira };
+        let empty = DominoConfig { sites: vec![], default_site_ids: vec![], backend: BackendKind::Jira, limits: Limits::default() };
         assert_eq!(file.create(&empty).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "fixed in an editor");
     }

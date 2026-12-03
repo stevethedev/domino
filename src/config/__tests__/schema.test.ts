@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { siteSchema, validateSite } from "../schema";
-import type { SiteConfig } from "../types";
+import { limitsSchema, siteSchema, validateSite } from "../schema";
+import { DEFAULT_LIMITS, type SiteConfig } from "../types";
 
 const site = (secretRef: string): unknown => ({
   id: "acme",
@@ -70,5 +70,24 @@ describe("validateSite with other sites on the same address", () => {
   it("keeps every site on an address the same kind", () => {
     const jira: SiteConfig = { ...gh("jira", ""), kind: "jira", auth: { type: "oauth3lo" } };
     expect(validateSite(jira, [gh("work", "org:acme")]).baseUrl).toBe("A GitHub site already uses this URL");
+  });
+});
+
+describe("limitsSchema", () => {
+  it("fills in the defaults for whatever the file leaves out", () => {
+    expect(limitsSchema.parse({})).toEqual(DEFAULT_LIMITS);
+    expect(limitsSchema.parse({ maxTickets: 500 })).toEqual({ maxTickets: 500, maxOverviewTickets: 2000 });
+  });
+
+  it("rejects values outside the range the Rust core keeps them in", () => {
+    expect(limitsSchema.safeParse({ maxTickets: 5 }).success).toBe(false);
+    expect(limitsSchema.safeParse({ maxTickets: 2001 }).success).toBe(false);
+    expect(limitsSchema.safeParse({ maxTickets: 300.5 }).success).toBe(false);
+    expect(limitsSchema.safeParse({ maxOverviewTickets: 10_001 }).success).toBe(false);
+  });
+
+  it("puts an overview smaller than a load on the overview field", () => {
+    const res = limitsSchema.safeParse({ maxTickets: 500, maxOverviewTickets: 400 });
+    expect(res.error?.issues[0]?.path).toEqual(["maxOverviewTickets"]);
   });
 });

@@ -71,7 +71,7 @@ describe("mergeBySite", () => {
   });
 
   it("replaces everything with an over-cap result, since the scope really grew", () => {
-    const next: LoadResult = { kind: "overCap", count: 300, errors: [] };
+    const next: LoadResult = { kind: "overCap", counted: "matches", count: 300, more: false, errors: [] };
     expect(mergeBySite({ result: A1, ages: { a: 100 } }, next, 500)).toEqual({ result: next, ages: {}, lagging: [] });
   });
 });

@@ -120,10 +120,33 @@ describe("MultiSiteLoader", () => {
     ]);
   });
 
+  it("counts a query over the cap across every site before loading any links", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const remote = vi.spyOn(inner, "fetchRemoteLinks");
+    const res = await new MultiSiteLoader(inner, { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 28, more: false }); // 17 + 11
+    expect(remote).not.toHaveBeenCalled();
+  });
+
+  it("searches each site up to the overview limit, and says when one has more", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const search = vi.spyOn(inner, "fetchByJql");
+    const res = await new MultiSiteLoader(inner, { maxNodes: 10, maxOverview: 12 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(search.mock.calls.map((c) => c[2])).toEqual([13, 13]);
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+  });
+
+  it("never searches less than a load can show", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const search = vi.spyOn(inner, "fetchByJql");
+    await new MultiSiteLoader(inner, { maxNodes: 50, maxOverview: 5 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(search.mock.calls.map((c) => c[2])).toEqual([51, 51]);
+  });
+
   it("refuses to load more than the node cap, counting ghosts", async () => {
-    const loader = new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 20 });
+    const loader = new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 28 });
     const res = await loader.load({ mode: "jql", jql: "" }, selected, sites);
-    expect(res.kind).toBe("overCap");
+    expect(res).toMatchObject({ kind: "overCap", counted: "nodes", more: true });
   });
 
   it("epic mode loads children plus one hop of link targets as full nodes", async () => {

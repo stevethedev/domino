@@ -1,6 +1,7 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { limitsOf } from "./config/types";
 import { collapseEpics, summaryUid } from "./graph/collapse";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
@@ -51,7 +52,7 @@ import { BrandMark } from "./ui/BrandMark";
 import { ISSUE_DETAIL_ID, TypeKey } from "./ui/IssueCard";
 import { IssueDetail, type IssueDetailData } from "./ui/IssueDetail";
 import { ConfigProblemBanner } from "./ui/ConfigProblemBanner";
-import { noSitesShown } from "./ui/canvasMessage";
+import { noSitesShown, overCapHeadline } from "./ui/canvasMessage";
 import { Toast, type ToastMessage } from "./ui/Toast";
 import { focusFirst } from "./ui/focusFirst";
 import { FocusRequestContext, focusRequest, type FocusRequest } from "./ui/focusRequest";
@@ -970,8 +971,12 @@ function CanvasMessage({
   } else if (load.status === "done" && load.result.kind === "overCap")
     msg = (
       <>
-        <strong>Too many tickets ({load.result.count}+).</strong> Domino shows at most 300. Narrow the scope with a tighter JQL, an epic, or
-        a smaller depth.
+        <strong>{overCapHeadline(load.result)}</strong> Domino shows at most {limitsOf(domino.config ?? {}).maxTickets.toLocaleString()}.
+        Narrow the scope with a tighter JQL, an epic, or a smaller depth, or{" "}
+        <button type="button" className="link-btn" onClick={onOpenSettings}>
+          raise the limit in Settings
+        </button>
+        .
       </>
     );
   else if (load.status === "done" && load.result.kind === "ok" && graph.nodes.length === 0 && load.result.errors.length === 0)

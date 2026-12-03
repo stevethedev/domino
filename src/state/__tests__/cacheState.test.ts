@@ -51,7 +51,9 @@ describe("pruneShown", () => {
   });
 
   it("has nothing to show for an over-cap result or nothing at all", () => {
-    expect(pruneShown({ ...shown(), result: { kind: "overCap", count: 301, errors: [] } }, config)).toBeNull();
+    expect(
+      pruneShown({ ...shown(), result: { kind: "overCap", counted: "matches", count: 301, more: false, errors: [] } }, config),
+    ).toBeNull();
     expect(pruneShown(null, config)).toBeNull();
   });
 });

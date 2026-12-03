@@ -8,6 +8,7 @@ import type { AppUpdate } from "../../state/useAppUpdate";
 import { AppUpdatesSection } from "./AppUpdatesSection";
 import { BackendSection } from "./BackendSection";
 import { CachedTicketsSection } from "./CachedTicketsSection";
+import { LimitsSection } from "./LimitsSection";
 import { blankSite, SiteForm, type SiteFormResult } from "./SiteForm";
 import { SiteRow } from "./SiteRow";
 import { Icon } from "../Icon";
@@ -208,6 +209,7 @@ export function SettingsDialog({
         </p>
       )}
       <BackendSection key={`backend-${visit}`} domino={domino} config={config} />
+      <LimitsSection key={`limits-${visit}`} config={config} onSave={domino.saveConfig} />
       <AutoRefreshField
         minutes={refreshMinutes}
         onMinutes={onRefreshMinutes}
