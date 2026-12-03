@@ -69,6 +69,9 @@ enum Field {
     Project,
     Key,
     Parent,
+    Status,
+    IssueType,
+    Priority,
     StatusCategory,
     IssueLinkType,
 }
@@ -160,7 +163,7 @@ fn parse_jql(jql: &str) -> JiraResult<Vec<Clause>> {
         .into_iter()
         .map(|raw| {
             let unsupported =
-                || format!("Mock backend can't evaluate \"{raw}\" (supports project, key, parent, statusCategory, issueLinkType)");
+                || format!("Mock backend can't evaluate \"{raw}\" (supports project, key, parent, status, issuetype, priority, statusCategory, issueLinkType)");
             let name_len = raw.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
             // The name is ASCII, so `name_len` is a char boundary.
             let (name, rest) = raw.split_at_checked(name_len).ok_or_else(unsupported)?;
@@ -173,6 +176,9 @@ fn parse_jql(jql: &str) -> JiraResult<Vec<Clause>> {
                 "project" => Field::Project,
                 "key" => Field::Key,
                 "parent" => Field::Parent,
+                "status" => Field::Status,
+                "issuetype" => Field::IssueType,
+                "priority" => Field::Priority,
                 "statuscategory" => Field::StatusCategory,
                 "issuelinktype" => Field::IssueLinkType,
                 "updated" | "created" | "sprint" | "assignee" | "reporter" => return Ok(Clause::Ignored),
@@ -191,22 +197,37 @@ fn parse_jql(jql: &str) -> JiraResult<Vec<Clause>> {
                 return Err(unsupported());
             };
             let list = list.strip_prefix('(').and_then(|l| l.strip_suffix(')')).unwrap_or(list);
-            let values = list.split(',').map(|v| v.trim().trim_matches('"').to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
+            let values = list.split(',').map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
             Ok(Clause::Match { field, negate, values })
         })
         .collect()
+}
+
+/// A JQL value without its quotes and backslash escapes (`"In \"Review\""` is `In "Review"`).
+fn unquote(v: &str) -> String {
+    let inner = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        out.push(if c == '\\' { chars.next().unwrap_or(c) } else { c });
+    }
+    out
 }
 
 fn matches(issue: &Value, clauses: &[Clause]) -> bool {
     let key = str_at(issue, "/key");
     clauses.iter().all(|c| {
         let Clause::Match { field, negate, values } = c else { return true };
+        let category_id = issue.pointer("/fields/status/statusCategory/id").map(Value::to_string).unwrap_or_default();
         let actual: Vec<&str> = match field {
             Field::Project => vec![key.split('-').next().unwrap_or_default()],
             Field::Key => vec![key],
             Field::Parent => vec![str_at(issue, "/fields/parent/key")],
+            Field::Status => vec![str_at(issue, "/fields/status/name")],
+            Field::IssueType => vec![str_at(issue, "/fields/issuetype/name")],
+            Field::Priority => vec![str_at(issue, "/fields/priority/name")],
             Field::StatusCategory => {
-                vec![str_at(issue, "/fields/status/statusCategory/name"), str_at(issue, "/fields/status/statusCategory/key")]
+                vec![str_at(issue, "/fields/status/statusCategory/name"), str_at(issue, "/fields/status/statusCategory/key"), &category_id]
             }
             Field::IssueLinkType => issue
                 .pointer("/fields/issuelinks")
@@ -217,7 +238,7 @@ fn matches(issue: &Value, clauses: &[Clause]) -> bool {
                 .map(|l| str_at(l, if l.get("outwardIssue").is_some() { "/type/outward" } else { "/type/inward" }))
                 .collect(),
         };
-        let hit = actual.iter().any(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a)));
+        let hit = actual.iter().filter(|a| !a.is_empty()).any(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a)));
         hit != *negate
     })
 }
@@ -310,8 +331,28 @@ mod tests {
         assert_eq!(preset.len(), 4);
         assert_eq!(preset[1], Clause::Match { field: Field::StatusCategory, negate: true, values: vec!["done".into()] });
         assert_eq!(preset[3], Clause::Ignored);
+        assert_eq!(
+            parse_jql(r#"status not in ("In \"Review\"", Done)"#).unwrap(),
+            vec![Clause::Match { field: Field::Status, negate: true, values: vec![r#"in "review""#.into(), "done".into()] }]
+        );
         parse_jql("labels = x").unwrap_err();
         parse_jql("project = A OR project = B").unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn evaluates_status_type_priority_and_category_ids() {
+        let b = MockBackend::new(HashSet::new()).unwrap();
+        let c = cfg();
+        let acme = c.site("acme").unwrap();
+        let all = b.search(acme, "", None).await.unwrap();
+        let count = |pred: &dyn Fn(&Value) -> bool| all.iter().filter(|i| pred(i)).count();
+        let b = &b;
+        let found = |jql: &'static str| async move { b.search(acme, jql, None).await.unwrap().len() };
+        assert_eq!(found("statusCategory not in (3)").await, count(&|i| str_at(i, "/fields/status/statusCategory/key") != "done"));
+        assert_eq!(found(r#"status not in ("In Progress")"#).await, count(&|i| str_at(i, "/fields/status/name") != "In Progress"));
+        assert_eq!(found("issuetype not in (Epic)").await, count(&|i| str_at(i, "/fields/issuetype/name") != "Epic"));
+        assert_eq!(found("priority in (Medium)").await, count(&|i| str_at(i, "/fields/priority/name") == "Medium"));
+        assert!(found("statusCategory not in (3)").await < all.len(), "the fixtures have done tickets");
     }
 
     #[tokio::test]

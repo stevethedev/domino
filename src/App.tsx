@@ -1029,8 +1029,12 @@ function CanvasMessage({
           </>
         ) : narrowing.kind === "incomplete" ? (
           <>
-            A site has more than {limits.maxOverviewTickets.toLocaleString()} matching tickets, so the Display filters can&apos;t narrow
-            this query. Narrow the query itself, or {raise}.
+            A site has more than {limits.maxOverviewTickets.toLocaleString()} matching tickets, so Domino can&apos;t count what the Display
+            filters leave.{" "}
+            <button type="button" className="link-btn" onClick={onLoadNarrowed}>
+              Search again with the filters
+            </button>
+            , narrow the query, or {raise}.
           </>
         ) : load.result.overview ? (
           <>Hide some with the Display filters to load the rest, narrow the query, or {raise}.</>

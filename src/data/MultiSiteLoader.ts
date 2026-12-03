@@ -9,6 +9,7 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
+import { narrowGitHub, narrowJql } from "./narrowQuery";
 import type { JiraSource } from "./JiraSource";
 import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
@@ -36,8 +37,9 @@ export type LoadResult =
       kind: "overCap";
       errors: SiteError[];
       /**
-       * In query mode: every ticket the search found (before `narrow`), without links, so the issue
-       * filters can show what's in it. Not kept in the ticket cache.
+       * In query mode: every ticket the search found (before Domino drops what `narrow` hides, after
+       * the sites left out what they could), without links, so the issue filters can show what's in
+       * it. Not kept in the ticket cache.
        */
       overview?: RawSiteData[];
     } & OverCapCount);
@@ -129,6 +131,10 @@ export class MultiSiteLoader {
   }
 }
 
+/** `query` with the clauses leaving out what the filters hide, in the site's kind of search. */
+const narrowQueryOf = (isGitHub: boolean, query: string, narrow: IssueFilters): string =>
+  isGitHub ? combineGitHubQuery(query, narrowGitHub(narrow)) : combineJql(query, narrowJql(narrow));
+
 class LoadRun {
   private readonly states = new Map<string, SiteState>();
   private readonly limits = new Map<string, LimitFunction>();
@@ -215,8 +221,10 @@ class LoadRun {
   /**
    * Searches every site first, so a query over the cap is counted across all of them (up to
    * `maxOverview` each) before any ticket's links are loaded; only a query that fits loads further.
-   * `narrow` keeps the tickets the issue filters show, which only works on a complete search: with
-   * a site past `maxOverview`, what it left out can't be filtered, so the scope stays over the cap.
+   * `narrow` keeps the tickets the issue filters show: each site's search leaves out what it can
+   * of what they hide (narrowJql, narrowGitHub), and Domino drops the rest. That only works on a
+   * complete search: with a site past `maxOverview`, what it left out can't be filtered, so the
+   * scope stays over the cap. The overview is then of the narrowed search.
    */
   private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
     const searched = await Promise.all(
@@ -228,9 +236,11 @@ class LoadRun {
           this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
           return null;
         }
+        // The site leaves out what it can of what the filters hide; `narrowed` drops the rest.
+        const narrowed = narrow && hasIssueFilters(narrow) ? narrowQueryOf(isGitHub, q, narrow) : q;
         let found: RawIssue[] = [];
         const ok = await this.guard(site.id, async () => {
-          found = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
+          found = await this.call(site.id, () => this.source.fetchByJql(site.id, narrowed, this.maxOverview + 1));
         });
         return ok ? { siteId: site.id, found } : null;
       }),

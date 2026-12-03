@@ -1,13 +1,23 @@
 // The JQL subset the mock backends understand. Kept in sync with src-tauri/src/jira/mock.rs.
-//   Evaluated: project, key, parent (= / in), statusCategory (= / != / in / not in), issueLinkType (= / in)
+//   Evaluated: project, key, parent, status, issuetype, priority, statusCategory (by name, key or id),
+//   issueLinkType, each with = / != / in / not in
 //   Accepted but ignored (fixtures have no such data): updated, created, sprint, assignee, reporter
 //   Clauses are joined by AND (parentheses allowed); OR is not supported. ORDER BY is ignored.
 import type { RawIssue } from "./jiraTypes";
 
-type Field = "project" | "key" | "parent" | "statuscategory" | "issuelinktype";
+type Field = "project" | "key" | "parent" | "status" | "issuetype" | "priority" | "statuscategory" | "issuelinktype";
 type MockClause = { field: Field; negate: boolean; values: string[] } | { field: "ignored" };
 
-const EVALUATED: ReadonlySet<string> = new Set<Field>(["project", "key", "parent", "statuscategory", "issuelinktype"]);
+const EVALUATED: ReadonlySet<string> = new Set<Field>([
+  "project",
+  "key",
+  "parent",
+  "status",
+  "issuetype",
+  "priority",
+  "statuscategory",
+  "issuelinktype",
+]);
 const isEvaluated = (f: string): f is Field => EVALUATED.has(f);
 const IGNORED = new Set(["updated", "created", "sprint", "assignee", "reporter"]);
 
@@ -56,7 +66,9 @@ export function parseMockJql(jql: string): MockClause[] {
     const m = /^(\w+)\s*(not in|in|!=|>=|<=|=|>|<|is not|is|~)\s*([\s\S]+)$/i.exec(raw);
     const field = m?.[1].toLowerCase();
     if (!m || !field || !(isEvaluated(field) || IGNORED.has(field))) {
-      throw new Error(`Mock backend can't evaluate "${raw}" (supports project, key, parent, statusCategory, issueLinkType)`);
+      throw new Error(
+        `Mock backend can't evaluate "${raw}" (supports project, key, parent, status, issuetype, priority, statusCategory, issueLinkType)`,
+      );
     }
     if (!isEvaluated(field)) return { field: "ignored" };
     const op = m[2].toLowerCase();
@@ -67,7 +79,7 @@ export function parseMockJql(jql: string): MockClause[] {
       negate: op === "!=" || op === "not in",
       values: list
         .split(",")
-        .map((v) => v.trim().replace(/^"|"$/g, "").toLowerCase())
+        .map((v) => v.trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1").toLowerCase())
         .filter(Boolean),
     };
   });
@@ -87,9 +99,18 @@ export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]):
       case "parent":
         actual = [issue.fields.parent?.key ?? ""];
         break;
+      case "status":
+        actual = issue.fields.status?.name ? [issue.fields.status.name] : [];
+        break;
+      case "issuetype":
+        actual = issue.fields.issuetype?.name ? [issue.fields.issuetype.name] : [];
+        break;
+      case "priority":
+        actual = issue.fields.priority?.name ? [issue.fields.priority.name] : [];
+        break;
       case "statuscategory": {
         const cat = issue.fields.status?.statusCategory;
-        actual = cat ? [cat.name, cat.key] : [];
+        actual = cat ? [cat.name, cat.key, String(cat.id)] : [];
         break;
       }
       case "issuelinktype":
