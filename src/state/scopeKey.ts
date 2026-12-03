@@ -1,5 +1,15 @@
 import { limitsOf, siteKindOf, type DominoConfig, type SiteConfig } from "../config/types";
 import type { Scope } from "../data/MultiSiteLoader";
+import { hasIssueFilters, type IssueFilters } from "../graph/visible";
+
+/** The filters' lists in a fixed order, each sorted, so the same filters always serialize the same way. */
+const canonicalFilters = (f: IssueFilters): IssueFilters => ({
+  hiddenCategories: [...f.hiddenCategories].sort(),
+  hiddenStatuses: [...f.hiddenStatuses].sort(),
+  hiddenTypes: [...f.hiddenTypes].sort(),
+  hiddenAssignees: [...f.hiddenAssignees].sort(),
+  hiddenPriorities: [...f.hiddenPriorities].sort(),
+});
 
 /**
  * The scope's fields in a fixed order, so equal scopes always serialize the same way. The GitHub
@@ -10,7 +20,9 @@ function canonicalScope(scope: Scope, sites: readonly SiteConfig[]): Scope {
   switch (scope.mode) {
     case "jql": {
       const github = sites.some((s) => siteKindOf(s) === "github") ? scope.github?.trim() : undefined;
-      return github ? { mode: "jql", jql: scope.jql, github } : { mode: "jql", jql: scope.jql };
+      const query: Scope = github ? { mode: "jql", jql: scope.jql, github } : { mode: "jql", jql: scope.jql };
+      // Only when it narrows anything, so a query loaded without filters keeps the key it always had.
+      return scope.narrow && hasIssueFilters(scope.narrow) ? { ...query, narrow: canonicalFilters(scope.narrow) } : query;
     }
     case "epic":
       return { mode: "epic", siteId: scope.siteId, key: scope.key };
