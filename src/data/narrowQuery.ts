@@ -1,5 +1,9 @@
-import { NO_PRIORITY, type IssueFilters } from "../graph/visible";
-import type { StatusCategory } from "../graph/types";
+import { siteKindOf, type SiteConfig } from "../config/types";
+import { NO_PRIORITY, UNASSIGNED, type IssueFilters } from "../graph/visible";
+import type { GraphNode, StatusCategory } from "../graph/types";
+
+/** Display name -> the Jira account ids seen under it, on one site. */
+export type AssigneeAccounts = Readonly<Record<string, readonly string[]>>;
 
 /*
  * The issue filters as search clauses, so a site's search leaves out what they hide instead of
@@ -15,11 +19,13 @@ const jqlString = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"
 const notIn = (field: string, values: readonly string[]): string => `${field} not in (${values.map(jqlString).join(", ")})`;
 
 /**
- * JQL leaving out what the filters hide, or "" for none. Assignees are left out: the filters name
- * them, and JQL wants account ids. `priority not in (…)` also drops tickets with no priority, so it
- * is only written when the filters hide those too.
+ * JQL leaving out what the filters hide, or "" for none. `not in (…)` also drops tickets with no
+ * value, so a priority clause is only written when the filters hide those too, and an assignee
+ * clause keeps unassigned tickets with `OR assignee is EMPTY` unless they're hidden. The filters name
+ * assignees and JQL wants account ids: `accounts` gives the ids known for each name, and a hidden
+ * name without any is left to Domino.
  */
-export function narrowJql(f: IssueFilters): string {
+export function narrowJql(f: IssueFilters, accounts: AssigneeAccounts = {}): string {
   const clauses: string[] = [];
   const categories = f.hiddenCategories.flatMap((c) => CATEGORY_ID[c] ?? []);
   if (categories.length) clauses.push(`statusCategory not in (${categories.join(", ")})`);
@@ -27,7 +33,47 @@ export function narrowJql(f: IssueFilters): string {
   if (f.hiddenTypes.length) clauses.push(notIn("issuetype", f.hiddenTypes));
   const priorities = f.hiddenPriorities.filter((p) => p !== NO_PRIORITY);
   if (priorities.length && f.hiddenPriorities.includes(NO_PRIORITY)) clauses.push(notIn("priority", priorities));
+  const assignee = assigneeClause(f, accounts);
+  if (assignee) clauses.push(assignee);
   return clauses.join(" AND ");
+}
+
+function assigneeClause(f: IssueFilters, accounts: AssigneeAccounts): string {
+  const ids = [...new Set(f.hiddenAssignees.flatMap((name) => (name === UNASSIGNED ? [] : (accounts[name] ?? []))))];
+  const unassignedHidden = f.hiddenAssignees.includes(UNASSIGNED);
+  if (ids.length === 0) return unassignedHidden ? "assignee is not EMPTY" : "";
+  const named = notIn("assignee", ids);
+  return unassignedHidden ? named : `(${named} OR assignee is EMPTY)`;
+}
+
+/**
+ * The Jira account ids behind each hidden assignee name, per site, from tickets Domino has seen
+ * (and `known`, from an earlier narrowing, kept for names these tickets no longer show). GitHub
+ * sites are left out: a GitHub ticket can have several assignees, and the filters look only at the
+ * first, so `-assignee:` would leave out tickets they show.
+ */
+export function assigneeAccountsOf(
+  nodes: readonly GraphNode[],
+  hiddenAssignees: readonly string[],
+  sites: readonly SiteConfig[],
+  known: Readonly<Record<string, AssigneeAccounts>> = {},
+): Record<string, AssigneeAccounts> {
+  const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
+  const out = new Map<string, Map<string, Set<string>>>();
+  const add = (siteId: string, name: string, id: string): void => {
+    const bySite = out.get(siteId) ?? new Map<string, Set<string>>();
+    out.set(siteId, bySite.set(name, (bySite.get(name) ?? new Set()).add(id)));
+  };
+  for (const [siteId, names] of Object.entries(known))
+    for (const [name, ids] of Object.entries(names))
+      if (jira.has(siteId) && hiddenAssignees.includes(name)) for (const id of ids) add(siteId, name, id);
+  for (const n of nodes) {
+    if (n.ghost || !jira.has(n.siteId) || !n.assigneeName || !n.assigneeAccountId || !hiddenAssignees.includes(n.assigneeName)) continue;
+    add(n.siteId, n.assigneeName, n.assigneeAccountId);
+  }
+  return Object.fromEntries(
+    [...out].map(([siteId, names]) => [siteId, Object.fromEntries([...names].map(([name, ids]) => [name, [...ids].sort()]))]),
+  );
 }
 
 /**

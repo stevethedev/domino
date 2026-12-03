@@ -1,12 +1,17 @@
 // The JQL subset the mock backends understand. Kept in sync with src-tauri/src/jira/mock.rs.
-//   Evaluated: project, key, parent, status, issuetype, priority, statusCategory (by name, key or id),
-//   issueLinkType, each with = / != / in / not in
-//   Accepted but ignored (fixtures have no such data): updated, created, sprint, assignee, reporter
-//   Clauses are joined by AND (parentheses allowed); OR is not supported. ORDER BY is ignored.
+//   Evaluated: project, key, parent, status, issuetype, priority, assignee (by account id),
+//   statusCategory (by name, key or id), issueLinkType, each with = / != / in / not in / is [not] EMPTY
+//   Accepted but ignored (fixtures have no such data): updated, created, sprint, reporter, and
+//   assignee = currentUser()
+//   Clauses are joined by AND, and within parentheses by OR. ORDER BY is ignored.
 import type { RawIssue } from "./jiraTypes";
 
-type Field = "project" | "key" | "parent" | "status" | "issuetype" | "priority" | "statuscategory" | "issuelinktype";
-type MockClause = { field: Field; negate: boolean; values: string[] } | { field: "ignored" };
+type Field = "project" | "key" | "parent" | "status" | "issuetype" | "priority" | "assignee" | "statuscategory" | "issuelinktype";
+type MockClause =
+  | { field: Field; negate: boolean; values: string[] }
+  | { field: Field; negate: boolean; empty: true }
+  | { field: "ignored" }
+  | { field: "any"; options: MockClause[][] };
 
 const EVALUATED: ReadonlySet<string> = new Set<Field>([
   "project",
@@ -15,11 +20,33 @@ const EVALUATED: ReadonlySet<string> = new Set<Field>([
   "status",
   "issuetype",
   "priority",
+  "assignee",
   "statuscategory",
   "issuelinktype",
 ]);
 const isEvaluated = (f: string): f is Field => EVALUATED.has(f);
-const IGNORED = new Set(["updated", "created", "sprint", "assignee", "reporter"]);
+const IGNORED = new Set(["updated", "created", "sprint", "reporter"]);
+
+/** Splits on OR at paren depth 0 (outside quotes); one part when there's none. */
+function splitTopLevelOr(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = false;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"') quote = !quote;
+    else if (!quote && c === "(") depth++;
+    else if (!quote && c === ")") depth--;
+    else if (!quote && depth === 0 && s.slice(i, i + 4).toLowerCase() === " or ") {
+      parts.push(s.slice(start, i));
+      start = i + 4;
+      i += 3;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map((p) => p.trim());
+}
 
 /** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
 export function splitTopLevelAnd(input: string): string[] {
@@ -60,34 +87,46 @@ function closingParen(s: string, open: number): number {
 
 export function parseMockJql(jql: string): MockClause[] {
   const body = jql.replace(/\s+order\s+by\s+[\s\S]*$/i, "").trim();
-  if (!body) return [];
-  if (/\s(or)\s/i.test(body.replace(/"[^"]*"/g, '""'))) throw new Error("Mock backend doesn't support OR");
+  return body ? parseAnd(body) : [];
+}
+
+function parseAnd(body: string): MockClause[] {
   return splitTopLevelAnd(body).map((raw) => {
-    const m = /^(\w+)\s*(not in|in|!=|>=|<=|=|>|<|is not|is|~)\s*([\s\S]+)$/i.exec(raw);
-    const field = m?.[1].toLowerCase();
-    if (!m || !field || !(isEvaluated(field) || IGNORED.has(field))) {
-      throw new Error(
-        `Mock backend can't evaluate "${raw}" (supports project, key, parent, status, issuetype, priority, statusCategory, issueLinkType)`,
-      );
-    }
-    if (!isEvaluated(field)) return { field: "ignored" };
-    const op = m[2].toLowerCase();
-    if (!["=", "!=", "in", "not in"].includes(op)) throw new Error(`Mock backend can't evaluate "${raw}"`);
-    const list = op.endsWith("in") ? m[3].trim().replace(/^\(|\)$/g, "") : m[3];
-    return {
-      field,
-      negate: op === "!=" || op === "not in",
-      values: list
-        .split(",")
-        .map((v) => v.trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1").toLowerCase())
-        .filter(Boolean),
-    };
+    const options = splitTopLevelOr(raw);
+    return options.length > 1 ? { field: "any", options: options.map(parseAnd) } : parseClause(raw);
   });
+}
+
+function parseClause(raw: string): MockClause {
+  const m = /^(\w+)\s*(not in|in|!=|>=|<=|=|>|<|is not|is|~)\s*([\s\S]+)$/i.exec(raw);
+  const field = m?.[1].toLowerCase();
+  if (!m || !field || !(isEvaluated(field) || IGNORED.has(field))) {
+    throw new Error(
+      `Mock backend can't evaluate "${raw}" (supports project, key, parent, status, issuetype, priority, assignee, statusCategory, issueLinkType)`,
+    );
+  }
+  if (!isEvaluated(field) || /currentuser\(\)/i.test(m[3])) return { field: "ignored" };
+  const op = m[2].toLowerCase();
+  if (op === "is" || op === "is not") {
+    if (!/^(empty|null)$/i.test(m[3].trim())) throw new Error(`Mock backend can't evaluate "${raw}"`);
+    return { field, negate: op === "is not", empty: true };
+  }
+  if (!["=", "!=", "in", "not in"].includes(op)) throw new Error(`Mock backend can't evaluate "${raw}"`);
+  const list = op.endsWith("in") ? m[3].trim().replace(/^\(|\)$/g, "") : m[3];
+  return {
+    field,
+    negate: op === "!=" || op === "not in",
+    values: list
+      .split(",")
+      .map((v) => v.trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1").toLowerCase())
+      .filter(Boolean),
+  };
 }
 
 export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]): boolean {
   return clauses.every((c) => {
     if (c.field === "ignored") return true;
+    if (c.field === "any") return c.options.some((o) => matchesMockJql(issue, o));
     let actual: string[];
     switch (c.field) {
       case "project":
@@ -108,6 +147,9 @@ export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]):
       case "priority":
         actual = issue.fields.priority?.name ? [issue.fields.priority.name] : [];
         break;
+      case "assignee":
+        actual = issue.fields.assignee?.accountId ? [issue.fields.assignee.accountId] : [];
+        break;
       case "statuscategory": {
         const cat = issue.fields.status?.statusCategory;
         actual = cat ? [cat.name, cat.key, String(cat.id)] : [];
@@ -118,6 +160,9 @@ export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]):
         actual = (issue.fields.issuelinks ?? []).map((l) => (l.outwardIssue ? l.type.outward : l.type.inward));
         break;
     }
+    // As in Jira, a field with no value matches `is EMPTY` and nothing else: not even `not in (…)`.
+    if ("empty" in c) return (actual.length === 0) !== c.negate;
+    if (actual.length === 0) return false;
     const hit = actual.some((a) => c.values.includes(a.toLowerCase()));
     return c.negate ? !hit : hit;
   });
