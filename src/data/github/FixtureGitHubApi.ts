@@ -61,6 +61,10 @@ export class FixtureGitHubApi implements GitHubApi {
     return this.fixture.issues;
   }
 
+  async count(siteId: string, query: string): Promise<number> {
+    return (await this.search(siteId, query)).length;
+  }
+
   search(siteId: string, query: string, maxResults?: number): Promise<GhNode[]> {
     return settle(() => {
       const viewer = this.fixture.viewer.login ?? "";

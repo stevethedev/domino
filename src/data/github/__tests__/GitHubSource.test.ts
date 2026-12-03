@@ -10,6 +10,7 @@ function fakeApi(nodes: Map<string, GhNode>): GitHubApi & { calls: number } {
   const api = {
     calls: 0,
     search: (): Promise<GhNode[]> => Promise.resolve([...nodes.values()]),
+    count: (): Promise<number> => Promise.resolve(nodes.size),
     issues: (_site: string, keys: readonly string[]): Promise<GhNode[]> => {
       api.calls++;
       return Promise.resolve(

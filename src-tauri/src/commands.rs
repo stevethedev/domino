@@ -193,6 +193,13 @@ pub(crate) async fn fetch_by_jql(
     state.backend().search(&site, &jql, max_results).await
 }
 
+/// About how many issues match `jql` on a Jira site, without fetching them.
+#[tauri::command]
+pub(crate) async fn count_by_jql(state: State<'_, AppState>, site_id: String, jql: String) -> Result<u64, String> {
+    let site = state.jira_site(&site_id)?;
+    state.backend().count(&site, &jql).await
+}
+
 #[tauri::command]
 pub(crate) async fn fetch_epic(state: State<'_, AppState>, site_id: String, key: String, filter: Option<String>) -> Result<Value, String> {
     let site = state.jira_site(&site_id)?;
@@ -245,6 +252,13 @@ pub(crate) async fn fetch_myself(state: State<'_, AppState>, site_id: String) ->
 pub(crate) async fn fetch_statuses(state: State<'_, AppState>, site_id: String) -> Result<Value, String> {
     let site = state.jira_site(&site_id)?;
     state.backend().statuses(&site).await
+}
+
+/// How many issues and pull requests a GitHub search matches (the site's filter is already in `query`).
+#[tauri::command]
+pub(crate) async fn gh_count(state: State<'_, AppState>, site_id: String, query: String) -> Result<u64, String> {
+    let site = state.github_site(&site_id)?;
+    state.github().count(&site, &query).await
 }
 
 /// Issues and pull requests matching a GitHub search (the site's filter is already in `query`).

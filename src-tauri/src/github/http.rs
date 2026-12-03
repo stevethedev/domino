@@ -6,8 +6,8 @@
 //! - Error messages never include the token or request headers.
 
 use super::{
-    check_key, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, GitHubBackend, GitHubResult, IssueRef,
-    KEY_BATCH,
+    check_key, count_query, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, GitHubBackend, GitHubResult,
+    IssueRef, KEY_BATCH,
 };
 use crate::config::{SiteAuth, SiteConfig, SiteKind};
 use crate::jira::oauth::truncate;
@@ -201,6 +201,13 @@ impl GitHubBackend for GitHubHttp {
         self.search_all(site, query, max_results).await
     }
 
+    async fn count(&self, site: &SiteConfig, query: &str) -> GitHubResult<u64> {
+        let data = self.graphql(site, count_query(), json!({ "q": query }), false).await?;
+        data.pointer("/search/issueCount")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("{} didn't say how many tickets match", site.label))
+    }
+
     async fn issues(&self, site: &SiteConfig, keys: &[String]) -> GitHubResult<Vec<Value>> {
         let refs = keys.iter().map(|k| check_key(k)).collect::<GitHubResult<Vec<IssueRef<'_>>>>()?;
         let mut out = Vec::new();
@@ -307,6 +314,21 @@ mod tests {
             site.base_url = base.into();
             assert_eq!(endpoint(&site), api, "{base}");
         }
+    }
+
+    #[tokio::test]
+    async fn counts_a_search_without_fetching_its_tickets() {
+        let f = fixture().await;
+        Mock::given(method("POST"))
+            .and(path("/api/graphql"))
+            .and(body_partial_json(json!({ "variables": { "q": "org:acme is:open" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "search": { "issueCount": 87 } } })))
+            .mount(&f.server)
+            .await;
+        assert_eq!(f.backend.count(&f.site, "org:acme is:open").await.unwrap(), 87);
+        let reqs = f.server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        assert!(body["query"].as_str().unwrap().contains("query Count("));
     }
 
     #[tokio::test]

@@ -25,6 +25,10 @@ export class FixtureSource implements JiraSource {
     return s;
   }
 
+  async countByJql(siteId: string, jql: string): Promise<number> {
+    return (await this.fetchByJql(siteId, jql)).length;
+  }
+
   fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<RawIssue[]> {
     return settle(() => {
       const clauses = parseMockJql(jql);

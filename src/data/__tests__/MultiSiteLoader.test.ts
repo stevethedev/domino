@@ -32,6 +32,7 @@ describe("MultiSiteLoader", () => {
         seen.push(`${s}: ${j}`);
         return inner.fetchByJql(s, j, m);
       },
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k, f) => inner.fetchByKeys(s, k, f),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),
@@ -101,6 +102,7 @@ describe("MultiSiteLoader", () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k, f) => inner.fetchByKeys(s, k, f),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),
@@ -133,8 +135,17 @@ describe("MultiSiteLoader", () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     const search = vi.spyOn(inner, "fetchByJql");
     const res = await new MultiSiteLoader(inner, { maxNodes: 10, maxOverview: 12 }).load({ mode: "jql", jql: "" }, selected, sites);
-    expect(search.mock.calls.map((c) => c[2])).toEqual([13, 13]);
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+    // The fixture's count searches too, without a limit; the loader's own searches stop at the limit.
+    expect(search.mock.calls.map((c) => c[2]).filter((max) => max !== undefined)).toEqual([13, 13]);
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true, about: 17 + 11 });
+  });
+
+  it("leaves the estimate out when a site can't make one", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    vi.spyOn(inner, "countByJql").mockRejectedValue(new Error("no count here"));
+    const res = await new MultiSiteLoader(inner, { maxNodes: 10, maxOverview: 12 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(res).toMatchObject({ kind: "overCap", more: true });
+    expect(res).not.toHaveProperty("about");
   });
 
   it("never searches less than a load can show", async () => {
@@ -263,6 +274,7 @@ describe("MultiSiteLoader", () => {
       };
     const src: JiraSource = {
       fetchByJql: (s, j, m) => slow(s, () => inner.fetchByJql(s, j, m))(),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k, f) => slow(s, () => inner.fetchByKeys(s, k, f))(),
       fetchEpic: (s, k) => slow(s, () => inner.fetchEpic(s, k))(),
       fetchIssue: (s, k) => slow(s, () => inner.fetchIssue(s, k))(),
@@ -291,6 +303,7 @@ function watched(onCall: () => void, failSites: ReadonlySet<string> = new Set())
     };
   return {
     fetchByJql: via((s, j, m) => inner.fetchByJql(s, j, m)),
+    countByJql: () => Promise.resolve(0),
     fetchByKeys: via((s, k, f) => inner.fetchByKeys(s, k, f)),
     fetchEpic: via((s, k, f) => inner.fetchEpic(s, k, f)),
     fetchIssue: via((s, k) => inner.fetchIssue(s, k)),
@@ -454,6 +467,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const asked: string[] = [];
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k) => {
         asked.push(`${s}: ${k.join(",")}`);
         return Promise.resolve([]);
@@ -486,6 +500,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const asked: string[] = [];
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k) => {
         asked.push(`${s}: ${k.join(",")}`);
         return Promise.resolve(s === "old" ? [renamed] : s === "hedge" ? [issue("hedge-lang/x#1")] : []);
@@ -523,6 +538,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const inner = new FixtureSource({ core: linkedByUrl }, mockLinkTypes);
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s) =>
         Promise.resolve(s === "core" ? [] : [{ ...issue("hedge-lang/x#1"), ...(s === "old" ? { aliases: ["old-org/x#1"] } : {}) }]),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
@@ -566,6 +582,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const inner = new FixtureSource({ core: { issues: [issue("CORE-1")], remoteLinks: {} } }, mockLinkTypes);
     return {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k) => {
         asked.push(`${s}: ${k.join(",")}`);
         return s === "core" ? inner.fetchByKeys(s, k) : Promise.resolve([renamed]);
@@ -635,6 +652,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     let hedgeLinksTo = "CORE-1";
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s) => {
         if (s === "hedge") hedgeLinksTo = "CORE-2";
         return Promise.resolve(s === "core" ? [] : [{ ...issue("hedge-lang/x#1"), ...(s === "old" ? { aliases: ["old-org/x#1"] } : {}) }]);
@@ -677,6 +695,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
       // Both old names (the repo was renamed twice) answer, in one batch, as the same ticket.
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s) => Promise.resolve(s === "old" ? [asNew(["old-org/a#1"]), asNew(["old-org/b#1"])] : s === "hedge" ? [asNew()] : []),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),
@@ -708,6 +727,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const inner = new FixtureSource({ core: linkedByUrl }, mockLinkTypes);
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: () => Promise.resolve([{ ...issue("hedge-lang/x#1"), aliases: ["old-org/x#1"] }]),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),

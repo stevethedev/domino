@@ -238,6 +238,13 @@ impl JiraBackend for HttpBackend {
         self.search_all(site, jql, max_results).await
     }
 
+    async fn count(&self, site: &SiteConfig, jql: &str) -> JiraResult<u64> {
+        // ORDER BY means nothing to a count, and Jira may refuse it there.
+        let body = json!({ "jql": crate::jira::strip_order_by(jql) });
+        let v = self.send(site, Method::POST, "/rest/api/3/search/approximate-count", Some(&body)).await?;
+        v.get("count").and_then(Value::as_u64).ok_or_else(|| format!("{} didn't say how many tickets match", site.label))
+    }
+
     async fn epic(&self, site: &SiteConfig, key: &str, filter: Option<&str>) -> JiraResult<Value> {
         let epic = self.issue(site, key).await?;
         // `parent` covers team-managed and (since 2024) company-managed epics on Jira Cloud.
@@ -359,6 +366,18 @@ mod tests {
 
     fn issue(key: &str) -> Value {
         json!({ "id": key, "key": key, "fields": { "summary": key } })
+    }
+
+    #[tokio::test]
+    async fn counts_without_fetching_and_without_order_by() {
+        let f = fixture().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/api/3/search/approximate-count"))
+            .and(body_partial_json(json!({ "jql": "project = CORE" })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "count": 1240 })))
+            .mount(&f.server)
+            .await;
+        assert_eq!(f.backend.count(&acme(&f), "project = CORE ORDER BY rank").await.unwrap(), 1240);
     }
 
     #[tokio::test]

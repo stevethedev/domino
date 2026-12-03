@@ -29,7 +29,13 @@ export type SiteError = { siteId: string; message: string };
  * `maxOverview` each (`more` when a site had more than that). `nodes`: the scope's tickets fit, but with
  * the tickets they link to it went over, and loading stopped there (so there may be more).
  */
-export type OverCapCount = Readonly<{ counted: "matches" | "nodes"; count: number; more: boolean }>;
+export type OverCapCount = Readonly<{
+  counted: "matches" | "nodes";
+  count: number;
+  more: boolean;
+  /** With `more`: about how many tickets the query matches, as the sites estimate it (when they could). */
+  about?: number;
+}>;
 
 export type LoadResult =
   | { kind: "ok"; data: RawSiteData[]; errors: SiteError[] }
@@ -228,7 +234,7 @@ class LoadRun {
    */
   private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
     const searched = await Promise.all(
-      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[] } | null> => {
+      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; query: string; found: RawIssue[] } | null> => {
         const isGitHub = siteKindOf(site) === "github";
         const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
         if (!q) {
@@ -242,7 +248,7 @@ class LoadRun {
         const ok = await this.guard(site.id, async () => {
           found = await this.call(site.id, () => this.source.fetchByJql(site.id, narrowed, this.maxOverview + 1));
         });
-        return ok ? { siteId: site.id, found } : null;
+        return ok ? { siteId: site.id, query: narrowed, found } : null;
       }),
     );
     const done = searched.filter((s) => s !== null);
@@ -250,7 +256,8 @@ class LoadRun {
     const kept = done.map((s) => ({ siteId: s.siteId, found: this.narrowed(s.siteId, s.found, narrow) }));
     const count = kept.reduce((n, s) => n + Math.min(s.found.length, this.maxOverview), 0);
     if (count > this.maxNodes || (more && narrow && hasIssueFilters(narrow))) {
-      throw new OverCap({ counted: "matches", count, more }, await this.overviewOf(done));
+      const about = more ? await this.estimate(done) : undefined;
+      throw new OverCap({ counted: "matches", count, more, ...(about === undefined ? {} : { about }) }, await this.overviewOf(done));
     }
     try {
       await Promise.all(
@@ -338,6 +345,26 @@ class LoadRun {
     if (!narrow || !hasIssueFilters(narrow)) return [...found];
     const { site } = getOrThrow(this.states, siteId);
     return found.filter((i) => passesIssueFilters(issueNode(i, site), narrow));
+  }
+
+  /**
+   * About how many tickets the searches match: the sites' own estimate for any that had more than
+   * was searched, the rest as found. Undefined when a site couldn't say (an estimate is only a nicety).
+   */
+  private async estimate(searched: readonly { siteId: string; query: string; found: readonly RawIssue[] }[]): Promise<number | undefined> {
+    try {
+      const counts = await Promise.all(
+        searched.map((s) =>
+          s.found.length > this.maxOverview
+            ? this.call(s.siteId, () => this.source.countByJql(s.siteId, s.query))
+            : Promise.resolve(s.found.length),
+        ),
+      );
+      return counts.reduce((a, b) => a + b, 0);
+    } catch (e) {
+      if (e instanceof Aborted) throw e;
+      return undefined;
+    }
   }
 
   /** What a search over the cap found, as site data without links, with each site's priority order for the filters. */

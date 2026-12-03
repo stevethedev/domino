@@ -15,6 +15,8 @@ pub(crate) type JiraResult<T> = Result<T, String>;
 pub(crate) trait JiraBackend: Send + Sync {
     /// Issues matching `jql`, paging until done or `max_results` is reached.
     async fn search(&self, site: &SiteConfig, jql: &str, max_results: Option<usize>) -> JiraResult<Vec<Value>>;
+    /// About how many issues match `jql`, without fetching them (`POST /rest/api/3/search/approximate-count`).
+    async fn count(&self, site: &SiteConfig, jql: &str) -> JiraResult<u64>;
     /// `{ "epic": Issue, "children": [Issue] }`. `filter` (JQL) is `ANDed` onto `parent = KEY`.
     async fn epic(&self, site: &SiteConfig, key: &str, filter: Option<&str>) -> JiraResult<Value>;
     async fn issue(&self, site: &SiteConfig, key: &str) -> JiraResult<Value>;

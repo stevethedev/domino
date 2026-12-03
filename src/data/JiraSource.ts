@@ -4,6 +4,8 @@ import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLi
 export interface JiraSource {
   /** Pages through results; stops after `maxResults` so over-cap scopes fail fast. On GitHub sites, a GitHub search. */
   fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<RawIssue[]>;
+  /** About how many tickets `fetchByJql` would find, without fetching them. On GitHub sites, a GitHub search. */
+  countByJql(siteId: string, jql: string): Promise<number>;
   /** These tickets, where the site's `filter` allows them; the others are left out. */
   fetchByKeys(siteId: string, keys: readonly string[], filter?: string): Promise<RawIssue[]>;
   /** The epic itself plus its children (`parent = KEY`, ANDed with `filter` when given). */

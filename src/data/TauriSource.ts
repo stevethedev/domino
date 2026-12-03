@@ -8,6 +8,9 @@ export class TauriSource implements JiraSource {
   fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<RawIssue[]> {
     return invoke("fetch_by_jql", { siteId, jql, maxResults });
   }
+  countByJql(siteId: string, jql: string): Promise<number> {
+    return invoke("count_by_jql", { siteId, jql });
+  }
   fetchByKeys(siteId: string, keys: readonly string[], filter?: string): Promise<RawIssue[]> {
     return this.fetchByJql(siteId, keysJql(keys, filter), keys.length);
   }

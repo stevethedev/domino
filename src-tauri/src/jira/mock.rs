@@ -251,6 +251,10 @@ impl JiraBackend for MockBackend {
         Ok(issues(data).filter(|i| matches(i, &clauses)).take(max_results.unwrap_or(usize::MAX)).cloned().collect())
     }
 
+    async fn count(&self, site: &SiteConfig, jql: &str) -> JiraResult<u64> {
+        Ok(self.search(site, jql, None).await?.len() as u64)
+    }
+
     async fn epic(&self, site: &SiteConfig, key: &str, filter: Option<&str>) -> JiraResult<Value> {
         let epic = self.issue(site, key).await?;
         if str_at(&epic, "/fields/issuetype/name") != "Epic" {

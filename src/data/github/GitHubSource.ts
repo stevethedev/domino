@@ -77,6 +77,10 @@ export class GitHubSource implements JiraSource {
     return hit;
   }
 
+  countByJql(siteId: string, query: string): Promise<number> {
+    return this.api.count(siteId, query);
+  }
+
   async fetchByJql(siteId: string, query: string, maxResults?: number): Promise<RawIssue[]> {
     const request = this.nextRequest();
     return this.remember(siteId, await this.api.search(siteId, query, maxResults), request);

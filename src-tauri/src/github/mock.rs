@@ -215,6 +215,10 @@ impl GitHubBackend for GitHubMock {
         Ok(self.nodes(site)?.filter(parent_is).cloned().collect())
     }
 
+    async fn count(&self, site: &SiteConfig, query: &str) -> GitHubResult<u64> {
+        Ok(self.search(site, query, None).await?.len() as u64)
+    }
+
     async fn viewer(&self, site: &SiteConfig) -> GitHubResult<Value> {
         drop(self.nodes(site)?); // fails like the other calls during a simulated outage
         Ok(self.data.get("viewer").cloned().unwrap_or(Value::Null))
