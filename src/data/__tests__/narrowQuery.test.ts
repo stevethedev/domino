@@ -71,6 +71,13 @@ describe("assigneeAccountsOf", () => {
     });
     expect(assigneeAccountsOf(nodes, [], sites)).toEqual({});
   });
+
+  it("forgets a known id the tickets now show under another name, as Jira would leave out that name's tickets", () => {
+    const nodes = [node("acme", "Bo", "acc-ada")]; // Ada's account, renamed Bo
+    expect(assigneeAccountsOf(nodes, ["Ada"], sites, { acme: { Ada: ["acc-ada", "acc-ada-2"] } })).toEqual({
+      acme: { Ada: ["acc-ada-2"] },
+    });
+  });
 });
 
 describe("narrowGitHub", () => {

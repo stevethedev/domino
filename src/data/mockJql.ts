@@ -48,10 +48,16 @@ function splitTopLevelOr(s: string): string[] {
   return parts.map((p) => p.trim());
 }
 
-/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
-export function splitTopLevelAnd(input: string): string[] {
+/** The JQL on one line, without the parentheses around all of it. */
+function unwrapped(input: string): string {
   let s = input.replace(/\s+/g, " ").trim();
   while (s.startsWith("(") && closingParen(s, 0) === s.length - 1) s = s.slice(1, -1).trim();
+  return s;
+}
+
+/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
+export function splitTopLevelAnd(input: string): string[] {
+  const s = unwrapped(input);
   const parts: string[] = [];
   let depth = 0;
   let quote = false;
@@ -91,6 +97,9 @@ export function parseMockJql(jql: string): MockClause[] {
 }
 
 function parseAnd(body: string): MockClause[] {
+  // OR binds looser than AND, so it splits first: `A OR B AND C` is `A OR (B AND C)`.
+  const branches = splitTopLevelOr(unwrapped(body));
+  if (branches.length > 1) return [{ field: "any", options: branches.map(parseAnd) }];
   return splitTopLevelAnd(body).map((raw) => {
     const options = splitTopLevelOr(raw);
     return options.length > 1 ? { field: "any", options: options.map(parseAnd) } : parseClause(raw);

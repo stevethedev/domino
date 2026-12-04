@@ -64,9 +64,15 @@ export function assigneeAccountsOf(
     const bySite = out.get(siteId) ?? new Map<string, Set<string>>();
     out.set(siteId, bySite.set(name, (bySite.get(name) ?? new Set()).add(id)));
   };
+  // The name each account goes by on the tickets now: a known id they show under another name was
+  // renamed, and leaving it out would leave out tickets the filters show.
+  const nameNow = new Map(
+    nodes.flatMap((n) => (n.assigneeAccountId && n.assigneeName ? [[`${n.siteId}\0${n.assigneeAccountId}`, n.assigneeName]] : [])),
+  );
   for (const [siteId, names] of Object.entries(known))
     for (const [name, ids] of Object.entries(names))
-      if (jira.has(siteId) && hiddenAssignees.includes(name)) for (const id of ids) add(siteId, name, id);
+      if (jira.has(siteId) && hiddenAssignees.includes(name))
+        for (const id of ids) if ((nameNow.get(`${siteId}\0${id}`) ?? name) === name) add(siteId, name, id);
   for (const n of nodes) {
     if (n.ghost || !jira.has(n.siteId) || !n.assigneeName || !n.assigneeAccountId || !hiddenAssignees.includes(n.assigneeName)) continue;
     add(n.siteId, n.assigneeName, n.assigneeAccountId);
