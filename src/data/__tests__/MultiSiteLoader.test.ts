@@ -294,6 +294,29 @@ describe("MultiSiteLoader", () => {
     expect(nodes.some((n) => n.assigneeName === "Priya Raman")).toBe(false);
   });
 
+  it("says what each site was asked when a search is cut short, so its values can be counted on the whole query", async () => {
+    const cut = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 10 }).load(
+      { mode: "jql", jql: "statusCategory != Done" },
+      selected,
+      sites,
+    );
+    expect(cut).toMatchObject({
+      kind: "overCap",
+      more: true,
+      searches: [
+        { siteId: "acme", query: "(project in (CORE, WEB)) AND (statusCategory != Done)" },
+        { siteId: "partner", query: "(project in (PAY, CORE)) AND (statusCategory != Done)" },
+      ],
+    });
+    const whole = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(whole).toMatchObject({ kind: "overCap", more: false });
+    expect(whole).not.toHaveProperty("searches");
+  });
+
   it("refuses to load more than the node cap, counting ghosts", async () => {
     const loader = new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 28 });
     const res = await loader.load({ mode: "jql", jql: "" }, selected, sites);

@@ -5,6 +5,7 @@ import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
 import { assigneeAccountsOf } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
+import { useValueCounts } from "./state/useValueCounts";
 import { collapseEpics, summaryUid } from "./graph/collapse";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
@@ -301,6 +302,19 @@ function Shell(): ReactElement {
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
+  // Each assignee's Jira account ids, so the sites can count tickets by assignee too.
+  const countAccounts = useMemo(
+    () =>
+      cutShort
+        ? assigneeAccountsOf(
+            cutShort.nodes,
+            [...new Set(cutShort.nodes.flatMap((n) => n.assigneeName ?? []))],
+            domino.config?.sites ?? NO_SITES,
+          )
+        : {},
+    [cutShort, domino.config],
+  );
+  const valueCounter = useValueCounts(jiraSource, cutShort && overCap?.searches, domino.config?.sites ?? NO_SITES, countAccounts);
   const narrowing = overCap
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);
@@ -840,6 +854,7 @@ function Shell(): ReactElement {
               issues={overviewIssues ?? loadedIssues}
               loadedWithFilters={loadedNarrowed ? { onLoadAll: loadUnnarrowed } : undefined}
               serverValues={serverValues}
+              valueCounter={serverValues && valueCounter}
               impliedLinks={impliedLinkCount}
             />
           </SidebarSection>

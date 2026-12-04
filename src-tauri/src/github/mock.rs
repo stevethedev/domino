@@ -37,6 +37,7 @@ fn matches_term(node: &Value, term: &str, viewer: &str) -> bool {
         ("is", "merged") => state == "MERGED",
         ("is" | "type", "issue") => !is_pr,
         ("is" | "type", "pr") => is_pr,
+        ("draft", v) => is_pr && (node.get("isDraft").and_then(Value::as_bool) == Some(true)) == (v == "true"),
         ("assignee", v) => {
             let login = if v == "@me" { viewer } else { v };
             node.pointer("/assignees/nodes")

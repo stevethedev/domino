@@ -50,7 +50,12 @@ export type LoadResult =
        * it. Not kept in the ticket cache.
        */
       overview?: RawSiteData[];
+      /** With a search cut short (`more`): what each site was asked, so a filter's values can be counted on the whole query. */
+      searches?: readonly SiteSearch[];
     } & OverCapCount);
+
+/** One site's search, as the loader sent it (the site's filter and what it could leave out included). */
+export type SiteSearch = Readonly<{ siteId: string; query: string }>;
 
 export type LoaderOptions = {
   /** The most tickets a load may draw: loaded tickets plus the ones they link to. */
@@ -85,6 +90,7 @@ class OverCap extends Error {
   constructor(
     readonly over: OverCapCount,
     readonly overview?: RawSiteData[],
+    readonly searches?: readonly SiteSearch[],
   ) {
     super(`${over.more ? "More than " : ""}${over.count} tickets`);
   }
@@ -134,7 +140,13 @@ export class MultiSiteLoader {
     } catch (e) {
       run.throwIfAborted();
       if (e instanceof OverCap)
-        return { kind: "overCap", ...e.over, ...(e.overview ? { overview: e.overview } : {}), errors: run.errorList() };
+        return {
+          kind: "overCap",
+          ...e.over,
+          ...(e.overview ? { overview: e.overview } : {}),
+          ...(e.searches ? { searches: e.searches } : {}),
+          errors: run.errorList(),
+        };
       throw e;
     }
     run.finish();
@@ -281,7 +293,11 @@ class LoadRun {
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     if (count > this.maxNodes || more) {
       const about = more ? await this.estimate(done) : undefined;
-      throw new OverCap({ counted: "matches", count, more, ...(about === undefined ? {} : { about }) }, await this.overviewOf(done));
+      throw new OverCap(
+        { counted: "matches", count, more, ...(about === undefined ? {} : { about }) },
+        await this.overviewOf(done),
+        more ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
+      );
     }
     try {
       await Promise.all(
