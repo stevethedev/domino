@@ -57,11 +57,15 @@ describe("mergeFilterValues", () => {
         { siteId: "b", issues: [], remoteLinks: {}, linkTypes: [], priorities: [{ id: "9", name: "Low" }] },
       ],
       [
-        [
-          { accountId: "z", displayName: "Zoe" },
-          { accountId: "a", displayName: "Ann" },
-        ],
-        [{ accountId: "z2", displayName: "Zoe" }, { displayName: "" }],
+        {
+          siteId: "a",
+          users: [
+            { accountId: "z", displayName: "Zoe" },
+            { accountId: "n", displayName: "Ann" },
+          ],
+        },
+        { siteId: "a", users: [{ accountId: "z2", displayName: "Zoe" }, { displayName: "" }, { displayName: "No id" }] },
+        { siteId: "b", users: [{ accountId: "z3", displayName: "Zoe" }] },
       ],
     );
     expect(values).toEqual({
@@ -74,7 +78,8 @@ describe("mergeFilterValues", () => {
         { name: "High", rank: 0 },
         { name: "Low", rank: 0 },
       ],
-      assignees: ["Ann", "Zoe"],
+      assignees: ["Ann", "No id", "Zoe"],
+      assigneeAccounts: { a: { Zoe: ["z", "z2"], Ann: ["n"] }, b: { Zoe: ["z3"] } },
     });
   });
 });
@@ -93,7 +98,13 @@ describe("fetchFilterValues", () => {
     expect(values.types.length).toBeGreaterThan(0);
     const searchedAssignees = new Set(nodes.map((n) => n.assigneeName));
     expect(values.assignees.some((a) => !searchedAssignees.has(a))).toBe(true);
-    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({ statuses: [], types: [], priorities: [], assignees: [] });
+    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({
+      statuses: [],
+      types: [],
+      priorities: [],
+      assignees: [],
+      assigneeAccounts: {},
+    });
   });
 });
 
