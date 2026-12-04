@@ -126,6 +126,9 @@ function nodeFromIssue(issue: RawIssue, site: SiteConfig, ranks: PriorityRanks):
   };
 }
 
+/** An issue's node on its own, without the site's priority order: enough to test it against the issue filters. */
+export const issueNode = (issue: RawIssue, site: SiteConfig): GraphNode => nodeFromIssue(issue, site, new Map());
+
 function ghostFromLinked(ref: RawLinkedIssue, site: SiteConfig, ranks: PriorityRanks): GraphNode {
   return {
     uid: uidOf(site.id, ref.key),

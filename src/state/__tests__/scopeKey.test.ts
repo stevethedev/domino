@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DominoConfig, SiteConfig } from "../../config/types";
 import type { Scope } from "../../data/MultiSiteLoader";
+import { NO_ISSUE_FILTERS } from "../../graph/visible";
 import { loadKeyOf, scopeKeyOf } from "../scopeKey";
 
 const site = (id: string, extra: Partial<SiteConfig> = {}): SiteConfig => ({
@@ -29,6 +30,14 @@ describe("scopeKeyOf", () => {
     expect(scopeKeyOf([site("a")], scope)).toBe(scopeKeyOf([site("a")], { mode: "jql", jql: "project = X" }));
     expect(scopeKeyOf([site("a"), gh], scope)).toBe('{"sites":["a","gh"],"scope":{"mode":"jql","jql":"project = X","github":"is:open"}}');
     expect(scopeKeyOf([gh], { ...scope, github: "" })).toBe('{"sites":["gh"],"scope":{"mode":"jql","jql":"project = X"}}');
+  });
+
+  it("counts a query's narrowing filters only when they hide something, in any order", () => {
+    const query: Scope = { mode: "jql", jql: "project = X" };
+    expect(scopeKeyOf([site("a")], { ...query, narrow: NO_ISSUE_FILTERS })).toBe(scopeKeyOf([site("a")], query));
+    const narrow = (hiddenStatuses: string[]): Scope => ({ ...query, narrow: { ...NO_ISSUE_FILTERS, hiddenStatuses } });
+    expect(scopeKeyOf([site("a")], narrow(["Done", "Backlog"]))).toBe(scopeKeyOf([site("a")], narrow(["Backlog", "Done"])));
+    expect(scopeKeyOf([site("a")], narrow(["Done"]))).not.toBe(scopeKeyOf([site("a")], query));
   });
 
   it("is the same however the scope object was built", () => {

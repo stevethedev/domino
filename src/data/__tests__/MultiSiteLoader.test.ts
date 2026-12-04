@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildGraph } from "../../graph/buildGraph";
+import { buildGraph, issueNode } from "../../graph/buildGraph";
+import { NO_ISSUE_FILTERS, passesIssueFilters } from "../../graph/visible";
 import { defined, getOrThrow } from "../../lib/guards";
 import { FixtureSource } from "../FixtureSource";
 import type { JiraSource } from "../JiraSource";
@@ -169,6 +170,12 @@ describe("MultiSiteLoader", () => {
       expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
       expect(res.errors).toEqual([{ siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown }]);
     });
+
+    it("can't narrow it, though its total fits, as the filters would see only what it returned", async () => {
+      const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+      const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
+    });
   });
 
   it("never searches less than a load can show", async () => {
@@ -178,10 +185,59 @@ describe("MultiSiteLoader", () => {
     expect(search.mock.calls.map((c) => c[2])).toEqual([51, 51]);
   });
 
+  it("keeps what a query over the cap found, without links, for the filters to count", async () => {
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 20 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    if (res.kind !== "overCap") throw new Error("expected overCap");
+    expect(res.overview?.map((d) => [d.siteId, d.issues.length, Object.keys(d.remoteLinks).length])).toEqual([
+      ["acme", 17, 0],
+      ["partner", 11, 0],
+    ]);
+    expect(res.overview?.[0]?.priorities?.length).toBeGreaterThan(0); // the filter lists priorities in the site's order
+  });
+
+  it("loads only the tickets a narrowed query's filters show", async () => {
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+    const all = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 20 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    if (all.kind !== "overCap" || !all.overview) throw new Error("expected an overview");
+    const open = all.overview.flatMap((d) =>
+      d.issues.filter((i) => passesIssueFilters(issueNode(i, getOrThrow(new Map(sites.map((s) => [s.id, s])), d.siteId)), narrow)),
+    );
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes)).load(
+      { mode: "jql", jql: "", narrow },
+      selected,
+      sites,
+    );
+    if (res.kind !== "ok") throw new Error("expected ok");
+    expect(res.data.flatMap((d) => d.issues.map((i) => i.key)).sort()).toEqual(open.map((i) => i.key).sort());
+    expect(open.length).toBeLessThan(28);
+  });
+
+  it("can't narrow a search a site cut short, so the scope stays over the cap", async () => {
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const, "todo" as const, "inprogress" as const] };
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 12 }).load(
+      { mode: "jql", jql: "", narrow },
+      selected,
+      sites,
+    );
+    // At least what the search found, as the filters can't say what the rest would show.
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+  });
+
   it("refuses to load more than the node cap, counting ghosts", async () => {
     const loader = new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 28 });
     const res = await loader.load({ mode: "jql", jql: "" }, selected, sites);
     expect(res).toMatchObject({ kind: "overCap", counted: "nodes", more: true });
+    // The search's tickets fit; the filters can still count and narrow them.
+    if (res.kind !== "overCap") return;
+    expect(res.overview?.map((d) => d.issues.length)).toEqual([17, 11]);
   });
 
   it("epic mode loads children plus one hop of link targets as full nodes", async () => {

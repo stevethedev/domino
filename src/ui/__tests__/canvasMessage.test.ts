@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { SiteConfig } from "../../config/types";
-import { noSitesShown, overCapHeadline } from "../canvasMessage";
+import { issueNode } from "../../graph/buildGraph";
+import { issue } from "../../graph/__tests__/helpers";
+import { NO_ISSUE_FILTERS } from "../../graph/visible";
+import { narrowingOf, noSitesShown, overCapHeadline } from "../canvasMessage";
 
 const site = (id: string, enabled: boolean): SiteConfig => ({
   id,
@@ -30,5 +33,35 @@ describe("overCapHeadline", () => {
 
   it("counts linked tickets when they're what went over", () => {
     expect(overCapHeadline({ counted: "nodes", count: 312, more: true })).toBe("Too many tickets: 312+ with the tickets they link to.");
+  });
+});
+
+describe("narrowingOf", () => {
+  const nodes = [
+    issueNode(issue("A-1", "done"), site("a", true)),
+    issueNode(issue("A-2"), site("a", true)),
+    issueNode(issue("A-3"), site("a", true)),
+  ];
+  const hideDone = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+  const matches = { counted: "matches" as const, count: 3, more: false };
+
+  it("counts what the Display filters show, against the limit", () => {
+    expect(narrowingOf(matches, nodes, hideDone, 2)).toEqual({ kind: "fits", count: 2 });
+    expect(narrowingOf(matches, nodes, hideDone, 1)).toEqual({ kind: "over", count: 2 });
+  });
+
+  it("says nothing without filters, or without the query's tickets", () => {
+    expect(narrowingOf(matches, nodes, NO_ISSUE_FILTERS, 2)).toEqual({ kind: "none" });
+    expect(narrowingOf(matches, undefined, hideDone, 2)).toEqual({ kind: "none" });
+  });
+
+  it("says when the tickets fit but the ones they link to went over", () => {
+    expect(narrowingOf({ counted: "nodes", count: 9, more: true }, nodes, hideDone, 2)).toEqual({ kind: "links" });
+    expect(narrowingOf({ counted: "nodes", count: 9, more: true }, undefined, hideDone, 2)).toEqual({ kind: "none" });
+  });
+
+  it("can't count a search a site cut short", () => {
+    expect(narrowingOf({ ...matches, more: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    expect(narrowingOf({ ...matches, more: true }, nodes, NO_ISSUE_FILTERS, 2)).toEqual({ kind: "incomplete" });
   });
 });
