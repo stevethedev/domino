@@ -118,7 +118,10 @@ export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]):
         actual = (issue.fields.issuelinks ?? []).map((l) => (l.outwardIssue ? l.type.outward : l.type.inward));
         break;
     }
-    const hit = actual.some((a) => c.values.includes(a.toLowerCase()));
+    const values = actual.filter(Boolean);
+    // As in Jira, a ticket without the field matches neither `=` nor `!=`.
+    if (!values.length) return false;
+    const hit = values.some((a) => c.values.includes(a.toLowerCase()));
     return c.negate ? !hit : hit;
   });
 }

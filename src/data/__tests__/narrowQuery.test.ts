@@ -45,7 +45,8 @@ describe("narrowGitHub", () => {
     expect(narrowGitHub(hide({ hiddenCategories: ["done"], hiddenTypes: ["Pull request"], hiddenStatuses: ["Merged", "Draft"] }))).toBe(
       "is:open is:issue -is:merged",
     );
-    expect(narrowGitHub(hide({ hiddenTypes: ["Issue"], hiddenAssignees: ["Ada"] }))).toBe("is:pr");
+    // Not `is:pr`: an issue with a type of its own (Bug, say) isn't an "Issue", so the filter shows it.
+    expect(narrowGitHub(hide({ hiddenTypes: ["Issue"], hiddenAssignees: ["Ada"] }))).toBe("");
   });
 });
 
@@ -82,6 +83,16 @@ describe("narrowed searches keep everything the filters show", () => {
     const site = getOrThrow(sites, "acme");
     const base = site.baseJql ?? "";
     expect(await check(jira, "acme", base, (f) => combineJql(base, narrowJql(f)))).toBeGreaterThan(0);
+  });
+
+  it("keeps GitHub issues with a type of their own when Issue is hidden", async () => {
+    const base = getOrThrow(sites, "gh").baseJql ?? "";
+    const typed = (await github.fetchByJql("gh", base)).issues.filter(
+      (i) => !["Issue", "Pull request"].includes(i.fields.issuetype?.name ?? ""),
+    );
+    expect(typed.length).toBeGreaterThan(0);
+    const found = await github.fetchByJql("gh", combineGitHubQuery(base, narrowGitHub(hide({ hiddenTypes: ["Issue"] }))));
+    expect(found.issues.map((i) => i.key)).toEqual(expect.arrayContaining(typed.map((i) => i.key)));
   });
 
   it("on GitHub", async () => {

@@ -231,6 +231,24 @@ describe("MultiSiteLoader", () => {
     expect(open.length).toBeLessThan(28);
   });
 
+  it("searches a site again without the filters' clauses when it rejects them, and filters what it finds", async () => {
+    // As Jira answers a status or type it doesn't have (another site's, say): the whole search fails.
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const strict = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: (s: string, j: string, m?: number) =>
+        s === "acme" && j.includes("not in")
+          ? Promise.reject(new Error("The value 'Merged' does not exist for the field 'status'."))
+          : inner.fetchByJql(s, j, m),
+    });
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+    const res = await new MultiSiteLoader(strict).load({ mode: "jql", jql: "", narrow }, selected, sites);
+    if (res.kind !== "ok") throw new Error("expected ok");
+    expect(res.errors).toEqual([]);
+    const acme = res.data.find((d) => d.siteId === "acme")?.issues ?? [];
+    expect(acme.length).toBeGreaterThan(0);
+    expect(acme.every((i) => i.fields.status?.statusCategory?.key !== "done")).toBe(true);
+  });
+
   it("can't narrow what a site cut short by a filter its search can't express, so the scope stays over the cap", async () => {
     // Assignees aren't written into the search (JQL wants account ids), so only Domino can drop them.
     const narrow = { ...NO_ISSUE_FILTERS, hiddenAssignees: ["Nobody Here"] };

@@ -247,11 +247,19 @@ class LoadRun {
         }
         // The site leaves out what it can of what the filters hide; `narrowed` drops the rest.
         const narrowed = narrow && hasIssueFilters(narrow) ? narrowQueryOf(isGitHub, q, narrow) : q;
+        const search = (query: string): Promise<SearchResult> =>
+          this.call(site.id, () => this.source.fetchByJql(site.id, query, this.maxOverview + 1));
+        let query = narrowed;
         let result: SearchResult = { issues: [] };
         const ok = await this.guard(site.id, async () => {
-          result = await this.call(site.id, () => this.source.fetchByJql(site.id, narrowed, this.maxOverview + 1));
+          result = await search(narrowed).catch((e: unknown) => {
+            if (narrowed === q || e instanceof Aborted || e instanceof OverCap) throw e;
+            // Jira rejects a status, type or priority it doesn't have (another site's): Domino filters instead.
+            query = q;
+            return search(q);
+          });
         });
-        return ok ? { siteId: site.id, query: narrowed, found: result.issues, total: result.total } : null;
+        return ok ? { siteId: site.id, query, found: result.issues, total: result.total } : null;
       }),
     );
     const done = searched.filter((s) => s !== null);

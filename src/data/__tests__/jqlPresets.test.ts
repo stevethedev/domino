@@ -48,6 +48,17 @@ describe("mock JQL", () => {
     expect(matchesMockJql(web2, blocked)).toBe(true);
   });
 
+  it("doesn't match a ticket without the field to a negated clause, as Jira doesn't", () => {
+    const core1 = defined(
+      mockSites.acme.issues.find((i) => i.key === "CORE-1"),
+      "CORE-1",
+    );
+    const none = { ...core1, fields: { ...core1.fields, priority: undefined } };
+    expect(matchesMockJql(none, parseMockJql("priority != Low"))).toBe(false);
+    expect(matchesMockJql(none, parseMockJql("priority not in (Low)"))).toBe(false);
+    expect(matchesMockJql(none, parseMockJql("priority in (Low)"))).toBe(false);
+  });
+
   it("rejects what it can't evaluate", () => {
     expect(() => parseMockJql("labels = x")).toThrow();
     expect(() => parseMockJql("project = A OR project = B")).toThrow(/OR/);

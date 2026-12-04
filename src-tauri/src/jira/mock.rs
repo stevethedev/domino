@@ -238,7 +238,12 @@ fn matches(issue: &Value, clauses: &[Clause]) -> bool {
                 .map(|l| str_at(l, if l.get("outwardIssue").is_some() { "/type/outward" } else { "/type/inward" }))
                 .collect(),
         };
-        let hit = actual.iter().filter(|a| !a.is_empty()).any(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a)));
+        let mut present = actual.into_iter().filter(|a| !a.is_empty()).peekable();
+        // As in Jira, a ticket without the field matches neither `=` nor `!=`.
+        if present.peek().is_none() {
+            return false;
+        }
+        let hit = present.any(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a)));
         hit != *negate
     })
 }
@@ -341,6 +346,14 @@ mod tests {
         );
         parse_jql("labels = x").unwrap_err();
         parse_jql("project = A OR project = B").unwrap_err();
+    }
+
+    #[test]
+    fn a_negated_clause_does_not_match_a_ticket_without_the_field_as_jira_does_not() {
+        let none = json!({ "key": "CORE-1", "fields": {} });
+        for jql in ["priority != Low", "priority not in (Low)", "priority in (Low)"] {
+            assert!(!matches(&none, &parse_jql(jql).unwrap()), "{jql}");
+        }
     }
 
     #[tokio::test]
