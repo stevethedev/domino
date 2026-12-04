@@ -314,7 +314,13 @@ function Shell(): ReactElement {
         : {},
     [cutShort, domino.config],
   );
-  const valueCounter = useValueCounts(jiraSource, cutShort && overCap?.searches, domino.config?.sites ?? NO_SITES, countAccounts);
+  const valueCounter = useValueCounts(
+    jiraSource,
+    cutShort && overCap?.searches,
+    domino.config?.sites ?? NO_SITES,
+    countAccounts,
+    cutShort?.nodes ?? NO_NODES,
+  );
   const narrowing = overCap
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);

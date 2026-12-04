@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 import type { ServerFilterValues } from "../data/filterValues";
-import type { CountField, ValueCounts } from "../data/valueCounts";
+import { FIELD_VALUE, type CountField, type ValueCounts } from "../data/valueCounts";
 import type { ValueCounter } from "../state/useValueCounts";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import {
@@ -29,6 +29,29 @@ const LINK_ROWS: { key: keyof LinkFilters; label: string; sample: string }[] = [
 
 const CATEGORY_LABEL: Record<StatusCategory, string> = { todo: "To Do", inprogress: "In Progress", done: "Done", unknown: "Unknown" };
 const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "unknown"];
+
+/**
+ * What a value's count shows: the sites' count for the whole query where every site gave one; else
+ * a lower bound from the tickets searched, marked `atLeast` once the sites have counted (those
+ * tickets are part of the query, so it may have more). Null when no ticket counted has it.
+ */
+export type ShownCount = Readonly<{ n: number; atLeast: boolean }> | null;
+
+export function valueCount(siteCounts: ValueCounts | undefined, value: string, searched: number | null): ShownCount {
+  const site = Object.hasOwn(siteCounts ?? {}, value) ? siteCounts?.[value] : undefined;
+  if (site?.exact) return { n: site.n, atLeast: false };
+  // The sites counted the rest but not this one (or not on every site): at least this many.
+  const n = Math.max(site?.n ?? 0, searched ?? 0);
+  return n === 0 && searched === null ? null : { n, atLeast: siteCounts !== undefined };
+}
+
+const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
+const countTitle = (c: ShownCount): string | undefined =>
+  c === null
+    ? "None of the tickets counted"
+    : c.atLeast
+      ? "Only the tickets searched: the sites couldn't count this one, so the whole query may have more"
+      : undefined;
 
 /** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
 type Option = [value: string, count: number | null];
@@ -60,7 +83,7 @@ export function byPriority(issues: readonly GraphNode[], more: ServerFilterValue
   // Tiers: ranked by the sites, unranked, then no priority. `tally` already put each tier in count order.
   const tier = (name: string): number => (name === NO_PRIORITY ? 2 : ranks.has(name) ? 0 : 1);
   return withValues(
-    tally(issues, (n) => n.priority?.name ?? NO_PRIORITY),
+    tally(issues, FIELD_VALUE.priority),
     more.map((p) => p.name),
   ).sort(([a], [b]) => tier(a) - tier(b) || (ranks.get(a) ?? 0) - (ranks.get(b) ?? 0));
 }
@@ -78,7 +101,7 @@ export function byStatus(issues: readonly GraphNode[], more: ServerFilterValues[
   for (const s of more) place(s.name, s.category);
   // `tally` already put them in count order; a stable sort keeps it within each category.
   return withValues(
-    tally(issues, (n) => n.statusName),
+    tally(issues, FIELD_VALUE.status),
     more.map((s) => s.name),
   ).sort(([a], [b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
 }
@@ -134,12 +157,15 @@ function FilterMenu({
         <legend className="sr-only">{label} to show</legend>
         {counting && opened && (
           <p className="muted small filter-menu-note" role="status">
-            {counting.counts ? "Counted on the sites, for the whole query" : "Counting on the sites…"}
+            {!counting.counts
+              ? "Counting on the sites…"
+              : listed.some(([v, n]) => valueCount(counting.counts, v, n)?.atLeast)
+                ? "Counted on the sites, for the whole query; those marked + only on the tickets searched"
+                : "Counted on the sites, for the whole query"}
           </p>
         )}
         {listed.map(([value, searchedCount]) => {
-          // The sites' count where they gave one; else what the tickets searched have.
-          const count = counting?.counts?.[value] ?? searchedCount;
+          const count = valueCount(counting?.counts, value, searchedCount);
           return (
             <label key={value} className="check">
               <input
@@ -150,18 +176,22 @@ function FilterMenu({
                 }}
               />
               <span className="filter-menu-value">{display(value)}</span>
-              {count === null ? (
-                <span className="muted small" title="None of the tickets counted">
-                  –
-                </span>
-              ) : (
-                <span className="muted small">{count}</span>
-              )}
+              <span className="muted small" title={countTitle(count)}>
+                {countText(count)}
+              </span>
             </label>
           );
         })}
       </fieldset>
     </details>
+  );
+}
+
+function CategoryCount({ count }: { count: ShownCount }): ReactElement {
+  return (
+    <span className="status-toggle-count" title={countTitle(count)}>
+      {countText(count)}
+    </span>
   );
 }
 
@@ -257,7 +287,7 @@ export function FilterPanel({
   const setIssues = (patch: Partial<IssueFilters>): void => {
     onFilters({ ...filters, issues: { ...f, ...patch } });
   };
-  const byCategory = new Map(tally(issues, (n) => n.statusCategory));
+  const byCategory = new Map(tally(issues, FIELD_VALUE.category));
   // Only categories something is in (or that are already hidden, so they can be shown again).
   const serverCategories = new Set(serverValues?.categories);
   const categories = CATEGORIES.filter((c) => byCategory.has(c) || serverCategories.has(c) || f.hiddenCategories.includes(c));
@@ -291,7 +321,8 @@ export function FilterPanel({
       {serverValues && (
         <p className="hint">
           Counted from the {issues.length} tickets searched{valueCounter ? ", until a menu's values are counted on the sites" : ""}. Values
-          marked – are on the sites, but none of those tickets have them.
+          marked – are on the sites, but none of those tickets have them
+          {valueCounter ? "; a count marked + is from those tickets only, so there may be more" : ""}.
         </p>
       )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
@@ -306,7 +337,7 @@ export function FilterPanel({
             }}
           >
             {CATEGORY_LABEL[c]}{" "}
-            <span className="status-toggle-count">{categoryCounts?.[c] ?? byCategory.get(c) ?? (serverCategories.has(c) ? "–" : 0)}</span>
+            <CategoryCount count={valueCount(categoryCounts, c, byCategory.get(c) ?? (serverCategories.has(c) ? null : 0))} />
           </button>
         ))}
       </div>
@@ -322,10 +353,7 @@ export function FilterPanel({
       <FilterMenu
         label="Type"
         counting={counting("type")}
-        options={withValues(
-          tally(issues, (n) => n.issueType),
-          serverValues?.types ?? [],
-        )}
+        options={withValues(tally(issues, FIELD_VALUE.type), serverValues?.types ?? [])}
         hidden={f.hiddenTypes}
         onHidden={(hiddenTypes) => {
           setIssues({ hiddenTypes });
@@ -334,7 +362,7 @@ export function FilterPanel({
       <FilterMenu
         label="Assignee"
         counting={counting("assignee")}
-        options={tally(issues, (n) => n.assigneeName ?? UNASSIGNED)}
+        options={tally(issues, FIELD_VALUE.assignee)}
         hidden={f.hiddenAssignees}
         onHidden={(hiddenAssignees) => {
           setIssues({ hiddenAssignees });
