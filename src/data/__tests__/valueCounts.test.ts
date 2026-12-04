@@ -10,7 +10,18 @@ import type { JiraSource } from "../JiraSource";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
 import { assigneeAccountsOf } from "../narrowQuery";
 import { USER_SEARCH_MAX } from "../JiraSource";
-import { countValues, FIELD_VALUE, lookUpAssignees, MAX_COUNTED_VALUES, valueClause, type CountField } from "../valueCounts";
+import {
+  countInGroups,
+  countValues,
+  FIELD_VALUE,
+  lookUpAssignees,
+  MAX_COUNTED_VALUES,
+  MAX_GROUP,
+  MAX_GROUP_SEARCHES,
+  MAX_LOOKUPS,
+  valueClause,
+  type CountField,
+} from "../valueCounts";
 
 const sites = mockConfig.sites;
 
@@ -84,7 +95,7 @@ describe("countValues", () => {
     assigneeName,
   });
 
-  it("sums the sites, and counts a bounded number of values", async () => {
+  it("sums the sites, and counts the values past the first ones in groups", async () => {
     const source = new FixtureSource(mockSites, mockLinkTypes);
     const count = vi.spyOn(source, "countByJql");
     const searches = [
@@ -96,8 +107,10 @@ describe("countValues", () => {
     expect(both).toEqual({ done: { n: (await one("project = CORE")) + (await one("project = WEB")), exact: true } });
     count.mockClear();
     const many = Array.from({ length: MAX_COUNTED_VALUES + 10 }, (_, i) => `S${i}`);
-    expect(Object.keys(await countValues(source, [searches[0]], sites, "status", many))).toHaveLength(MAX_COUNTED_VALUES);
-    expect(count).toHaveBeenCalledTimes(MAX_COUNTED_VALUES);
+    const counts = await countValues(source, [searches[0]], sites, "status", many);
+    expect(Object.values(counts).every((c) => c.n === 0 && c.exact)).toBe(true);
+    expect(Object.keys(counts)).toHaveLength(MAX_COUNTED_VALUES + 10);
+    expect(count).toHaveBeenCalledTimes(MAX_COUNTED_VALUES + 1); // the last ten count none together
   });
 
   it("lets a site's tickets searched stand in where it can't count a value, or fails to, as a lower bound", async () => {
@@ -129,6 +142,15 @@ describe("lookUpAssignees", () => {
     });
   });
 
+  it("looks up names with no ids yet first, MAX_LOOKUPS in all", async () => {
+    const source = fixtures();
+    const find = vi.spyOn(source, "findUsers");
+    const names = Array.from({ length: MAX_LOOKUPS }, (_, i) => `N${i}`);
+    await lookUpAssignees(source, sites, ["acme", "partner"], names, { acme: { N0: ["x"] } });
+    expect(find).toHaveBeenCalledTimes(MAX_LOOKUPS);
+    expect(find.mock.calls.some(([siteId, name]) => siteId === "acme" && name === "N0")).toBe(false);
+  });
+
   it("keeps the ids seen, and leaves a name it can't settle as seen", async () => {
     const source = fixtures();
     const crowd = Array.from({ length: USER_SEARCH_MAX }, (_, i) => ({ accountId: `x${i}`, displayName: `Ann ${i}` }));
@@ -158,5 +180,51 @@ describe("countValues on assignees", () => {
     const onAcme = await source.countByJql("acme", '(project in (CORE, WEB)) AND assignee in ("acc-priya-raman")');
     expect(onPartner * onAcme).toBeGreaterThan(0);
     expect(counts).toEqual({ "Noor Haddad": { n: onPartner, exact: true }, "Priya Raman": { n: onAcme, exact: true } });
+  });
+});
+
+describe("countInGroups", () => {
+  // A fake search: each value's tickets, and a group counted as the sum of the values its OR names.
+  const fake = (counts: Record<string, number>): ((add: string) => Promise<number | null>) =>
+    vi.fn((add: string) => Promise.resolve(add.split(" OR ").reduce((n, a) => n + (counts[a.replace(/^\((.*)\)$/, "$1")] ?? 0), 0)));
+  const candidates = (n: number): { value: string; add: string }[] =>
+    Array.from({ length: n }, (_, i) => ({ value: `v${i}`, add: `a${i}` }));
+
+  it("settles a group counting none in one search, and splits one counting some down to single values", async () => {
+    const count = fake({ a3: 2 });
+    const out = await countInGroups(count, candidates(8), false);
+    expect(Object.fromEntries(out)).toEqual(Object.fromEntries(candidates(8).map((c) => [c.value, c.value === "v3" ? 2 : 0])));
+    expect(count).toHaveBeenCalledTimes(7); // 8, 4+4, 2+2, 1+1
+  });
+
+  it("groups at most MAX_GROUP values, and leaves what's past its budget uncounted", async () => {
+    const count = fake(Object.fromEntries(candidates(MAX_GROUP * 3).map((c) => [c.add, 1])));
+    const out = await countInGroups(count, candidates(MAX_GROUP * 3), false);
+    expect(count).toHaveBeenCalledTimes(MAX_GROUP_SEARCHES);
+    expect(vi.mocked(count).mock.calls.every(([add]) => add.split(" OR ").length <= MAX_GROUP)).toBe(true);
+    expect([...out.values()].some((n) => n === null)).toBe(true);
+    expect([...out.values()].filter((n) => n !== null).every((n) => n === 1)).toBe(true);
+  });
+
+  it("counts each value alone on GitHub, and a failed search as unknown", async () => {
+    const count = vi.fn((add: string) => (add === "a1" ? Promise.resolve(null) : Promise.resolve(3)));
+    expect([...(await countInGroups(count, candidates(2), true))]).toEqual([
+      ["v0", 3],
+      ["v1", null],
+    ]);
+    expect(count.mock.calls.map(([a]) => a)).toEqual(["a0", "a1"]);
+  });
+});
+
+describe("countValues past the first values", () => {
+  it("counts grouped values exactly as the filters do", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    const site = getOrThrow(new Map(sites.map((s) => [s.id, s])), "acme");
+    const query = site.baseJql ?? "";
+    const nodes = (await source.fetchByJql("acme", query)).map((i) => issueNode(i, site));
+    const filler = Array.from({ length: MAX_COUNTED_VALUES }, (_, i) => `Nope ${i}`);
+    const statuses = [...new Set(nodes.map((n) => n.statusName))];
+    const counts = await countValues(source, [{ siteId: "acme", query }], sites, "status", [...filler, ...statuses]);
+    for (const s of statuses) expect(counts[s], s).toEqual({ n: nodes.filter((n) => n.statusName === s).length, exact: true });
   });
 });
