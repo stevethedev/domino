@@ -9,7 +9,7 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
-import { narrowGitHub, narrowJql } from "./narrowQuery";
+import { narrowGitHub, narrowJql, type AssigneeAccounts } from "./narrowQuery";
 import type { JiraSource, SearchResult } from "./JiraSource";
 import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
@@ -18,7 +18,9 @@ import { exampleKey, isTicketKey } from "./ticketKey";
 export type Scope =
   // Per site: (site.baseJql) AND (jql) on Jira sites; site.baseJql plus `github` (a GitHub search) on GitHub sites.
   // `narrow`: of what that finds, only the tickets these issue filters show are loaded (see LoadRun.jql).
-  | { mode: "jql"; jql: string; github?: string; narrow?: IssueFilters }
+  // `narrowAccounts`: per site, the Jira account ids behind the assignee names `narrow` hides, so the
+  // search can leave them out too (see narrowJql); derived, so it isn't part of the scope's identity.
+  | { mode: "jql"; jql: string; github?: string; narrow?: IssueFilters; narrowAccounts?: Readonly<Record<string, AssigneeAccounts>> }
   | { mode: "epic"; siteId: string; key: string }
   | { mode: "seed"; siteId: string; key: string; depth: number };
 
@@ -141,8 +143,8 @@ export class MultiSiteLoader {
 }
 
 /** `query` with the clauses leaving out what the filters hide, in the site's kind of search. */
-const narrowQueryOf = (isGitHub: boolean, query: string, narrow: IssueFilters): string =>
-  isGitHub ? combineGitHubQuery(query, narrowGitHub(narrow)) : combineJql(query, narrowJql(narrow));
+const narrowQueryOf = (isGitHub: boolean, query: string, narrow: IssueFilters, accounts?: AssigneeAccounts): string =>
+  isGitHub ? combineGitHubQuery(query, narrowGitHub(narrow)) : combineJql(query, narrowJql(narrow, accounts));
 
 class LoadRun {
   private readonly states = new Map<string, SiteState>();
@@ -176,7 +178,7 @@ class LoadRun {
   }
 
   async execute(scope: Scope): Promise<void> {
-    if (scope.mode === "jql") return this.jql(scope.jql, scope.github ?? "", scope.narrow);
+    if (scope.mode === "jql") return this.jql(scope.jql, scope.github ?? "", scope.narrow, scope.narrowAccounts);
     const site = this.states.get(scope.siteId)?.site;
     if (!site) {
       this.fail(scope.siteId, "Site is not selected");
@@ -235,7 +237,12 @@ class LoadRun {
    * complete search: with a site cut short, what it left out can't be filtered, so the scope
    * stays over the cap. The overview is then of the narrowed search.
    */
-  private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
+  private async jql(
+    jql: string,
+    github: string,
+    narrow?: IssueFilters,
+    accounts: Readonly<Record<string, AssigneeAccounts>> = {},
+  ): Promise<void> {
     const searched = await Promise.all(
       [...this.states.values()].map(async ({ site }): Promise<SiteSearch | null> => {
         const isGitHub = siteKindOf(site) === "github";
@@ -246,7 +253,7 @@ class LoadRun {
           return null;
         }
         // The site leaves out what it can of what the filters hide; `narrowed` drops the rest.
-        const narrowed = narrow && hasIssueFilters(narrow) ? narrowQueryOf(isGitHub, q, narrow) : q;
+        const narrowed = narrow && hasIssueFilters(narrow) ? narrowQueryOf(isGitHub, q, narrow, accounts[site.id]) : q;
         const search = (query: string): Promise<SearchResult> =>
           this.call(site.id, () => this.source.fetchByJql(site.id, query, this.maxOverview + 1));
         let query = narrowed;

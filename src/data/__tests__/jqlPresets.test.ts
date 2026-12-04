@@ -4,6 +4,7 @@ import { defined } from "../../lib/guards";
 import { FixtureSource } from "../FixtureSource";
 import { combineJql, presetById } from "../jqlPresets";
 import { mockConfig, mockLinkTypes, mockSites } from "../mockData";
+import type { RawIssue } from "../jiraTypes";
 import { matchesMockJql, parseMockJql, splitTopLevelAnd } from "../mockJql";
 import { MultiSiteLoader } from "../MultiSiteLoader";
 
@@ -59,9 +60,44 @@ describe("mock JQL", () => {
     expect(matchesMockJql(none, parseMockJql("priority in (Low)"))).toBe(false);
   });
 
+  it("tells a ticket without a parent from one with", () => {
+    const parentless = defined(
+      mockSites.acme.issues.find((i) => !i.fields.parent),
+      "a parentless ticket",
+    );
+    expect(matchesMockJql(parentless, parseMockJql("parent is EMPTY"))).toBe(true);
+    expect(matchesMockJql(parentless, parseMockJql("parent is not EMPTY"))).toBe(false);
+    expect(matchesMockJql(parentless, parseMockJql("parent not in (CORE-1)"))).toBe(false);
+  });
+
+  it("binds AND tighter than OR, as JQL does", () => {
+    const core1 = defined(
+      mockSites.acme.issues.find((i) => i.key === "CORE-1"),
+      "CORE-1",
+    );
+    // CORE-1 OR (a key it isn't AND a project it isn't in): CORE-1 matches the first branch alone.
+    expect(matchesMockJql(core1, parseMockJql("key = CORE-1 OR key = CORE-2 AND project = NOPE"))).toBe(true);
+    expect(matchesMockJql(core1, parseMockJql("(key = CORE-1 OR key = CORE-2) AND project = NOPE"))).toBe(false);
+  });
+
   it("rejects what it can't evaluate", () => {
     expect(() => parseMockJql("labels = x")).toThrow();
-    expect(() => parseMockJql("project = A OR project = B")).toThrow(/OR/);
+    expect(() => parseMockJql("assignee is someone")).toThrow();
+  });
+
+  it("evaluates OR, IS EMPTY and assignees as Jira does, empty fields matching only IS EMPTY", () => {
+    const issue = (key: string, accountId?: string): RawIssue => ({
+      id: key,
+      key,
+      fields: { summary: key, assignee: accountId ? { accountId, displayName: accountId } : null },
+    });
+    const [ann, bob, none] = [issue("A-1", "ann"), issue("A-2", "bob"), issue("A-3")];
+    const keys = (jql: string): string[] => [ann, bob, none].filter((i) => matchesMockJql(i, parseMockJql(jql))).map((i) => i.key);
+    expect(keys('assignee not in ("ann")')).toEqual(["A-2"]);
+    expect(keys('(assignee not in ("ann") OR assignee is EMPTY)')).toEqual(["A-2", "A-3"]);
+    expect(keys("assignee is not EMPTY")).toEqual(["A-1", "A-2"]);
+    expect(keys("project = A AND (key = A-1 OR key = A-3)")).toEqual(["A-1", "A-3"]);
+    expect(keys("assignee = currentUser()")).toEqual(["A-1", "A-2", "A-3"]); // ignored: the fixtures have no viewer
   });
 });
 

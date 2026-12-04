@@ -72,6 +72,7 @@ enum Field {
     Status,
     IssueType,
     Priority,
+    Assignee,
     StatusCategory,
     IssueLinkType,
 }
@@ -83,7 +84,14 @@ enum Clause {
         negate: bool,
         values: Vec<String>,
     },
-    /// Accepted but not evaluated: the fixtures have no dates, sprints or users.
+    /// `field is [not] EMPTY`.
+    Empty {
+        field: Field,
+        negate: bool,
+    },
+    /// Alternatives joined by OR (inside parentheses), each its own AND-list.
+    Any(Vec<Vec<Self>>),
+    /// Accepted but not evaluated: the fixtures have no dates, sprints, reporters or signed-in user.
     Ignored,
 }
 
@@ -117,10 +125,8 @@ fn unwrap_parens(mut s: &str) -> &str {
     s
 }
 
-/// Splits on AND at paren depth 0, outside quotes; nested groups are flattened.
-fn split_top_level_and(input: &str) -> Vec<String> {
-    let normalized = input.split_whitespace().collect::<Vec<_>>().join(" ");
-    let s = unwrap_parens(&normalized);
+/// Splits on `word` (" and " / " or ", any case) at paren depth 0, outside quotes.
+fn split_top_level(s: &str, word: &[u8]) -> Vec<String> {
     let bytes = s.as_bytes();
     let (mut depth, mut quote, mut start, mut i) = (0_i32, false, 0_usize, 0_usize);
     let mut parts = Vec::new();
@@ -130,18 +136,24 @@ fn split_top_level_and(input: &str) -> Vec<String> {
             b'"' => quote = !quote,
             b'(' if !quote => depth += 1,
             b')' if !quote => depth -= 1,
-            b' ' if !quote && depth == 0 && bytes.get(i..i + 5).is_some_and(|w| w.eq_ignore_ascii_case(b" and ")) => {
-                parts.push(s.get(start..i).unwrap_or_default().to_owned());
-                start = i + 5;
-                i += 5;
+            b' ' if !quote && depth == 0 && bytes.get(i..i + word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word)) => {
+                parts.push(s.get(start..i).unwrap_or_default().trim().to_owned());
+                start = i + word.len();
+                i += word.len();
                 continue;
             }
             _ => {}
         }
         i += 1;
     }
-    parts.push(s.get(start..).unwrap_or_default().to_owned());
+    parts.push(s.get(start..).unwrap_or_default().trim().to_owned());
     parts
+}
+
+/// Splits on AND at paren depth 0, outside quotes; nested groups are flattened.
+fn split_top_level_and(input: &str) -> Vec<String> {
+    let normalized = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    split_top_level(unwrap_parens(&normalized), b" and ")
         .into_iter()
         .flat_map(|p| {
             let t = p.trim();
@@ -159,48 +171,74 @@ fn parse_jql(jql: &str) -> JiraResult<Vec<Clause>> {
     if body.is_empty() {
         return Ok(vec![]);
     }
+    parse_and(body)
+}
+
+fn parse_and(body: &str) -> JiraResult<Vec<Clause>> {
+    // OR binds looser than AND, so it splits first: `A OR B AND C` is `A OR (B AND C)`.
+    let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let branches = split_top_level(unwrap_parens(&normalized), b" or ");
+    if branches.len() > 1 {
+        return Ok(vec![Clause::Any(branches.iter().map(|b| parse_and(b)).collect::<JiraResult<Vec<_>>>()?)]);
+    }
     split_top_level_and(body)
         .into_iter()
         .map(|raw| {
-            let unsupported =
-                || format!("Mock backend can't evaluate \"{raw}\" (supports project, key, parent, status, issuetype, priority, statusCategory, issueLinkType)");
-            let name_len = raw.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
-            // The name is ASCII, so `name_len` is a char boundary.
-            let (name, rest) = raw.split_at_checked(name_len).ok_or_else(unsupported)?;
-            let field_name = name.to_ascii_lowercase();
-            let rest = rest.trim_start();
-            if raw.to_ascii_lowercase().contains(" or ") {
-                return Err("Mock backend doesn't support OR".to_owned());
+            let options = split_top_level(&raw, b" or ");
+            if options.len() > 1 {
+                return options.iter().map(|o| parse_and(o)).collect::<JiraResult<Vec<_>>>().map(Clause::Any);
             }
-            let field = match field_name.as_str() {
-                "project" => Field::Project,
-                "key" => Field::Key,
-                "parent" => Field::Parent,
-                "status" => Field::Status,
-                "issuetype" => Field::IssueType,
-                "priority" => Field::Priority,
-                "statuscategory" => Field::StatusCategory,
-                "issuelinktype" => Field::IssueLinkType,
-                "updated" | "created" | "sprint" | "assignee" | "reporter" => return Ok(Clause::Ignored),
-                _ => return Err(unsupported()),
-            };
-            let in_list = strip_prefix_ignore_case(rest, "in").filter(|r| r.trim_start().starts_with('('));
-            let (negate, list) = if let Some(r) = strip_prefix_ignore_case(rest, "not in") {
-                (true, r.trim())
-            } else if let Some(r) = in_list {
-                (false, r.trim())
-            } else if let Some(r) = rest.strip_prefix("!=") {
-                (true, r.trim())
-            } else if let Some(r) = rest.strip_prefix('=') {
-                (false, r.trim())
-            } else {
-                return Err(unsupported());
-            };
-            let list = list.strip_prefix('(').and_then(|l| l.strip_suffix(')')).unwrap_or(list);
-            let values = list.split(',').map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
-            Ok(Clause::Match { field, negate, values })
+            parse_clause(&raw)
         })
         .collect()
+}
+
+fn parse_clause(raw: &str) -> JiraResult<Clause> {
+    let unsupported = || {
+        format!("Mock backend can't evaluate \"{raw}\" (supports project, key, parent, status, issuetype, priority, assignee, statusCategory, issueLinkType)")
+    };
+    let name_len = raw.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+    // The name is ASCII, so `name_len` is a char boundary.
+    let (name, rest) = raw.split_at_checked(name_len).ok_or_else(unsupported)?;
+    let field_name = name.to_ascii_lowercase();
+    let rest = rest.trim_start();
+    let field = match field_name.as_str() {
+        "project" => Field::Project,
+        "key" => Field::Key,
+        "parent" => Field::Parent,
+        "status" => Field::Status,
+        "issuetype" => Field::IssueType,
+        "priority" => Field::Priority,
+        "assignee" if !rest.to_ascii_lowercase().contains("currentuser()") => Field::Assignee,
+        "statuscategory" => Field::StatusCategory,
+        "issuelinktype" => Field::IssueLinkType,
+        "updated" | "created" | "sprint" | "assignee" | "reporter" => return Ok(Clause::Ignored),
+        _ => return Err(unsupported()),
+    };
+    if let Some(r) = strip_prefix_ignore_case(rest, "is") {
+        let r = r.trim_start();
+        let (negate, value) = strip_prefix_ignore_case(r, "not").map_or((false, r), |v| (true, v.trim_start()));
+        return if value.eq_ignore_ascii_case("empty") || value.eq_ignore_ascii_case("null") {
+            Ok(Clause::Empty { field, negate })
+        } else {
+            Err(unsupported())
+        };
+    }
+    let in_list = strip_prefix_ignore_case(rest, "in").filter(|r| r.trim_start().starts_with('('));
+    let (negate, list) = if let Some(r) = strip_prefix_ignore_case(rest, "not in") {
+        (true, r.trim())
+    } else if let Some(r) = in_list {
+        (false, r.trim())
+    } else if let Some(r) = rest.strip_prefix("!=") {
+        (true, r.trim())
+    } else if let Some(r) = rest.strip_prefix('=') {
+        (false, r.trim())
+    } else {
+        return Err(unsupported());
+    };
+    let list = list.strip_prefix('(').and_then(|l| l.strip_suffix(')')).unwrap_or(list);
+    let values = list.split(',').map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
+    Ok(Clause::Match { field, negate, values })
 }
 
 /// A JQL value without its quotes and backslash escapes (`"In \"Review\""` is `In "Review"`).
@@ -215,9 +253,22 @@ fn unquote(v: &str) -> String {
 }
 
 fn matches(issue: &Value, clauses: &[Clause]) -> bool {
+    clauses.iter().all(|c| match c {
+        Clause::Ignored => true,
+        Clause::Any(options) => options.iter().any(|o| matches(issue, o)),
+        // As in Jira, a field with no value matches `is EMPTY` and nothing else: not even `not in (…)`.
+        Clause::Empty { field, negate } => values_of(issue, field).is_empty() != *negate,
+        Clause::Match { field, negate, values } => {
+            let actual = values_of(issue, field);
+            !actual.is_empty() && actual.iter().any(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a))) != *negate
+        }
+    })
+}
+
+/// The field's values on the issue, leaving out empty ones.
+fn values_of(issue: &Value, field: &Field) -> Vec<String> {
     let key = str_at(issue, "/key");
-    clauses.iter().all(|c| {
-        let Clause::Match { field, negate, values } = c else { return true };
+    {
         let category_id = issue.pointer("/fields/status/statusCategory/id").map(Value::to_string).unwrap_or_default();
         let actual: Vec<&str> = match field {
             Field::Project => vec![key.split('-').next().unwrap_or_default()],
@@ -226,6 +277,7 @@ fn matches(issue: &Value, clauses: &[Clause]) -> bool {
             Field::Status => vec![str_at(issue, "/fields/status/name")],
             Field::IssueType => vec![str_at(issue, "/fields/issuetype/name")],
             Field::Priority => vec![str_at(issue, "/fields/priority/name")],
+            Field::Assignee => vec![str_at(issue, "/fields/assignee/accountId")],
             Field::StatusCategory => {
                 vec![str_at(issue, "/fields/status/statusCategory/name"), str_at(issue, "/fields/status/statusCategory/key"), &category_id]
             }
@@ -238,14 +290,8 @@ fn matches(issue: &Value, clauses: &[Clause]) -> bool {
                 .map(|l| str_at(l, if l.get("outwardIssue").is_some() { "/type/outward" } else { "/type/inward" }))
                 .collect(),
         };
-        let mut present = actual.into_iter().filter(|a| !a.is_empty()).peekable();
-        // As in Jira, a ticket without the field matches neither `=` nor `!=`.
-        if present.peek().is_none() {
-            return false;
-        }
-        let hit = present.any(|a| values.iter().any(|v| v.eq_ignore_ascii_case(a)));
-        hit != *negate
-    })
+        actual.into_iter().filter(|a| !a.is_empty()).map(str::to_owned).collect()
+    }
 }
 
 #[async_trait]
@@ -345,7 +391,23 @@ mod tests {
             vec![Clause::Match { field: Field::Status, negate: true, values: vec![r#"in "review""#.into(), "done".into()] }]
         );
         parse_jql("labels = x").unwrap_err();
-        parse_jql("project = A OR project = B").unwrap_err();
+        parse_jql("assignee is someone").unwrap_err();
+    }
+
+    #[test]
+    fn evaluates_or_is_empty_and_assignees_as_jira_does() {
+        let issue =
+            |key: &str, account: Option<&str>| json!({ "key": key, "fields": { "assignee": account.map(|a| json!({ "accountId": a })) } });
+        let all = [issue("A-1", Some("ann")), issue("A-2", Some("bob")), issue("A-3", None)];
+        let keys = |jql: &str| -> Vec<String> {
+            let clauses = parse_jql(jql).unwrap();
+            all.iter().filter(|i| matches(i, &clauses)).map(|i| str_at(i, "/key").to_owned()).collect()
+        };
+        assert_eq!(keys(r#"assignee not in ("ann")"#), ["A-2"], "not in leaves out empty fields, as Jira does");
+        assert_eq!(keys(r#"(assignee not in ("ann") OR assignee is EMPTY)"#), ["A-2", "A-3"]);
+        assert_eq!(keys("assignee is not EMPTY"), ["A-1", "A-2"]);
+        assert_eq!(keys("project = A AND (key = A-1 OR key = A-3)"), ["A-1", "A-3"]);
+        assert_eq!(keys("assignee = currentUser()").len(), 3, "ignored: the fixtures have no signed-in user");
     }
 
     #[test]
@@ -354,6 +416,14 @@ mod tests {
         for jql in ["priority != Low", "priority not in (Low)", "priority in (Low)"] {
             assert!(!matches(&none, &parse_jql(jql).unwrap()), "{jql}");
         }
+    }
+
+    #[test]
+    fn binds_and_tighter_than_or_as_jql_does() {
+        let core1 = json!({ "key": "CORE-1", "fields": {} });
+        let m = |jql: &str| matches(&core1, &parse_jql(jql).unwrap());
+        assert!(m("key = CORE-1 OR key = CORE-2 AND project = NOPE"));
+        assert!(!m("(key = CORE-1 OR key = CORE-2) AND project = NOPE"));
     }
 
     #[tokio::test]
