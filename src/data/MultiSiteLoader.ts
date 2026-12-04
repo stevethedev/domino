@@ -214,10 +214,7 @@ class LoadRun {
         const ok = await this.guard(site.id, async () => {
           result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
         });
-        if (!ok) return null;
-        return result.total === undefined
-          ? { siteId: site.id, found: result.issues }
-          : { siteId: site.id, found: result.issues, total: result.total };
+        return ok ? { siteId: site.id, found: result.issues, total: result.total } : null;
       }),
     );
     const done = searched.filter((s) => s !== null);

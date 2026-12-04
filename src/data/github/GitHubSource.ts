@@ -81,8 +81,7 @@ export class GitHubSource implements JiraSource {
   async fetchByJql(siteId: string, query: string, maxResults?: number): Promise<SearchResult> {
     const request = this.nextRequest();
     const page = await this.api.search(siteId, query, maxResults);
-    const issues = this.remember(siteId, page.nodes, request);
-    return page.total === undefined ? { issues } : { issues, total: page.total };
+    return { issues: this.remember(siteId, page.nodes, request), total: page.total };
   }
 
   /**
