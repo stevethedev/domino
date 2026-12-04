@@ -256,3 +256,8 @@ input[readonly] {
   display: grid;
   gap: var(--space-0_5);
 }
+
+/* A button waiting on work it started. */
+:where(button[aria-busy="true"]) {
+  cursor: progress;
+}
