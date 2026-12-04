@@ -404,6 +404,14 @@ mod tests {
         assert_eq!(keys("assignee = currentUser()").len(), 3, "ignored: the fixtures have no signed-in user");
     }
 
+    #[test]
+    fn a_negated_clause_does_not_match_a_ticket_without_the_field_as_jira_does_not() {
+        let none = json!({ "key": "CORE-1", "fields": {} });
+        for jql in ["priority != Low", "priority not in (Low)", "priority in (Low)"] {
+            assert!(!matches(&none, &parse_jql(jql).unwrap()), "{jql}");
+        }
+    }
+
     #[tokio::test]
     async fn evaluates_status_type_priority_and_category_ids() {
         let b = MockBackend::new(HashSet::new()).unwrap();

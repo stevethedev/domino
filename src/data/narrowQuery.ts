@@ -78,13 +78,13 @@ export function assigneeAccountsOf(
 
 /**
  * A GitHub search leaving out what the filters hide, or "" for none: closed tickets when Done is hidden,
- * issues or pull requests by type, and merged pull requests. The rest of GitHub's statuses come from
- * reviews, which search can't tell apart exactly, and assignees are named, not logins.
+ * pull requests by type, and merged pull requests. Hiding Issue isn't `is:pr`, as an issue with a type
+ * of its own (Bug, say) still shows. The rest of GitHub's statuses come from reviews, which search
+ * can't tell apart exactly, and assignees are named, not logins.
  */
 export function narrowGitHub(f: IssueFilters): string {
   const terms: string[] = [];
   if (f.hiddenCategories.includes("done")) terms.push("is:open");
-  if (f.hiddenTypes.includes("Issue")) terms.push("is:pr");
   if (f.hiddenTypes.includes("Pull request")) terms.push("is:issue");
   if (f.hiddenStatuses.includes("Merged")) terms.push("-is:merged");
   return terms.join(" ");

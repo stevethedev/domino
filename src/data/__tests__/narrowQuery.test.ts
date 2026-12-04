@@ -79,7 +79,8 @@ describe("narrowGitHub", () => {
     expect(narrowGitHub(hide({ hiddenCategories: ["done"], hiddenTypes: ["Pull request"], hiddenStatuses: ["Merged", "Draft"] }))).toBe(
       "is:open is:issue -is:merged",
     );
-    expect(narrowGitHub(hide({ hiddenTypes: ["Issue"], hiddenAssignees: ["Ada"] }))).toBe("is:pr");
+    // Not `is:pr`: an issue with a type of its own (Bug, say) isn't an "Issue", so the filter shows it.
+    expect(narrowGitHub(hide({ hiddenTypes: ["Issue"], hiddenAssignees: ["Ada"] }))).toBe("");
   });
 });
 
@@ -99,7 +100,7 @@ describe("narrowed searches keep everything the filters show", () => {
     narrowed: (f: IssueFilters, nodes: readonly GraphNode[]) => string,
   ): Promise<number> {
     const site = getOrThrow(sites, siteId);
-    const all = await source.fetchByJql(siteId, base);
+    const all = (await source.fetchByJql(siteId, base)).issues;
     const nodes = all.map((i) => issueNode(i, site));
     const filters: IssueFilters[] = [
       ...[...new Set(nodes.map((n) => n.statusCategory))].map((c) => hide({ hiddenCategories: [c] })),
@@ -114,7 +115,7 @@ describe("narrowed searches keep everything the filters show", () => {
     let narrowedAny = 0;
     for (const f of filters) {
       const shown = nodes.filter((n) => passesIssueFilters(n, f)).map((n) => n.key);
-      const found = (await source.fetchByJql(siteId, narrowed(f, nodes))).map((i) => i.key);
+      const found = (await source.fetchByJql(siteId, narrowed(f, nodes))).issues.map((i) => i.key);
       expect(found, JSON.stringify(f)).toEqual(expect.arrayContaining(shown));
       if (found.length < all.length) narrowedAny++;
     }
@@ -132,14 +133,24 @@ describe("narrowed searches keep everything the filters show", () => {
   it("on Jira, leaving out exactly the hidden assignees", async () => {
     const site = getOrThrow(sites, "acme");
     const base = site.baseJql ?? "";
-    const nodes = (await jira.fetchByJql("acme", base)).map((i) => issueNode(i, site));
+    const nodes = (await jira.fetchByJql("acme", base)).issues.map((i) => issueNode(i, site));
     const name = defined(nodes.find((n) => n.assigneeName)?.assigneeName, "an assignee");
     for (const hiddenAssignees of [[name], [name, UNASSIGNED], [UNASSIGNED]]) {
       const f = hide({ hiddenAssignees });
       const jql = combineJql(base, narrowJql(f, assigneeAccountsOf(nodes, hiddenAssignees, mockConfig.sites).acme));
       const shown = nodes.filter((n) => passesIssueFilters(n, f)).map((n) => n.key);
-      expect((await jira.fetchByJql("acme", jql)).map((i) => i.key).sort(), jql).toEqual(shown.sort());
+      expect((await jira.fetchByJql("acme", jql)).issues.map((i) => i.key).sort(), jql).toEqual(shown.sort());
     }
+  });
+
+  it("keeps GitHub issues with a type of their own when Issue is hidden", async () => {
+    const base = getOrThrow(sites, "gh").baseJql ?? "";
+    const typed = (await github.fetchByJql("gh", base)).issues.filter(
+      (i) => !["Issue", "Pull request"].includes(i.fields.issuetype?.name ?? ""),
+    );
+    expect(typed.length).toBeGreaterThan(0);
+    const found = await github.fetchByJql("gh", combineGitHubQuery(base, narrowGitHub(hide({ hiddenTypes: ["Issue"] }))));
+    expect(found.issues.map((i) => i.key)).toEqual(expect.arrayContaining(typed.map((i) => i.key)));
   });
 
   it("on GitHub", async () => {

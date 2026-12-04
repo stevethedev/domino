@@ -160,10 +160,11 @@ export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]):
         actual = (issue.fields.issuelinks ?? []).map((l) => (l.outwardIssue ? l.type.outward : l.type.inward));
         break;
     }
+    const values = actual.filter(Boolean);
     // As in Jira, a field with no value matches `is EMPTY` and nothing else: not even `not in (…)`.
-    if ("empty" in c) return (actual.length === 0) !== c.negate;
-    if (actual.length === 0) return false;
-    const hit = actual.some((a) => c.values.includes(a.toLowerCase()));
+    if ("empty" in c) return (values.length === 0) !== c.negate;
+    if (values.length === 0) return false;
+    const hit = values.some((a) => c.values.includes(a.toLowerCase()));
     return c.negate ? !hit : hit;
   });
 }
