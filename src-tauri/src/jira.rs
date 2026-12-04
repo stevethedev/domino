@@ -40,6 +40,16 @@ pub(crate) trait JiraBackend: Send + Sync {
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>>;
     /// `GET /rest/api/3/project/{key}/statuses`: the project's issue types, each with the statuses it can be in.
     async fn project_statuses(&self, site: &SiteConfig, project: &str) -> JiraResult<Value>;
+    /// `GET /rest/api/3/user/search`: up to [`USER_SEARCH_MAX`] users whose name or email matches `query`.
+    async fn find_users(&self, site: &SiteConfig, query: &str) -> JiraResult<Vec<Value>>;
+}
+
+/// The most users one [`JiraBackend::find_users`] returns: as many, and the answer may be cut short.
+pub(crate) const USER_SEARCH_MAX: usize = 100;
+
+/// A name to look up: not blank, and short enough for a Jira display name.
+pub(crate) fn is_user_query(s: &str) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= 255
 }
 
 /// The JQL before any `ORDER BY` (any whitespace around the keywords, like the TS `combineJql`).

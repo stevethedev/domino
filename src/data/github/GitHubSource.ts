@@ -186,6 +186,11 @@ export class GitHubSource implements JiraSource {
     return Promise.resolve(["Issue", "Pull request"].map((name) => ({ name, statuses: [...GITHUB_STATUSES] })));
   }
 
+  /** Domino counts GitHub tickets by assignee on the tickets searched only (see valueCounts.ts). */
+  findUsers(): Promise<RawUser[]> {
+    return Promise.resolve([]);
+  }
+
   async fetchMyself(siteId: string): Promise<RawUser> {
     const v = await this.api.viewer(siteId);
     if (!v.login) throw new Error("GitHub didn't say who the token belongs to");
