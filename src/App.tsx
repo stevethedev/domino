@@ -1029,8 +1029,8 @@ function CanvasMessage({
           </>
         ) : narrowing.kind === "incomplete" ? (
           <>
-            A site has more than {limits.maxOverviewTickets.toLocaleString()} matching tickets, so the Display filters can&apos;t narrow
-            this query. Narrow the query itself, or {raise}.
+            A site&apos;s search stopped short of all its matching tickets, so the Display filters can&apos;t narrow this query. Narrow the
+            query itself, or {raise}.
           </>
         ) : load.result.overview ? (
           <>Hide some with the Display filters to load the rest, narrow the query, or {raise}.</>
