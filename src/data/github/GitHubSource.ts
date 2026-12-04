@@ -1,4 +1,4 @@
-import type { JiraSource } from "../JiraSource";
+import type { JiraSource, SearchResult } from "../JiraSource";
 import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "../jiraTypes";
 import type { GitHubApi } from "./GitHubApi";
 import type { GhNode } from "./githubTypes";
@@ -77,9 +77,12 @@ export class GitHubSource implements JiraSource {
     return hit;
   }
 
-  async fetchByJql(siteId: string, query: string, maxResults?: number): Promise<RawIssue[]> {
+  /** With GitHub's total, which runs past the issues when its search stops at 1,000. */
+  async fetchByJql(siteId: string, query: string, maxResults?: number): Promise<SearchResult> {
     const request = this.nextRequest();
-    return this.remember(siteId, await this.api.search(siteId, query, maxResults), request);
+    const page = await this.api.search(siteId, query, maxResults);
+    const issues = this.remember(siteId, page.nodes, request);
+    return page.total === undefined ? { issues } : { issues, total: page.total };
   }
 
   /**

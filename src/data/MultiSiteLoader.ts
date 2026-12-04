@@ -7,7 +7,7 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
-import type { JiraSource } from "./JiraSource";
+import type { JiraSource, SearchResult } from "./JiraSource";
 import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
 import { exampleKey, isTicketKey } from "./ticketKey";
@@ -202,7 +202,7 @@ class LoadRun {
    */
   private async jql(jql: string, github: string): Promise<void> {
     const searched = await Promise.all(
-      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[] } | null> => {
+      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[]; total?: number } | null> => {
         const isGitHub = siteKindOf(site) === "github";
         const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
         if (!q) {
@@ -210,19 +210,31 @@ class LoadRun {
           this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
           return null;
         }
-        let found: RawIssue[] = [];
+        let result: SearchResult = { issues: [] };
         const ok = await this.guard(site.id, async () => {
-          found = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
+          result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
         });
-        return ok ? { siteId: site.id, found } : null;
+        if (!ok) return null;
+        return result.total === undefined
+          ? { siteId: site.id, found: result.issues }
+          : { siteId: site.id, found: result.issues, total: result.total };
       }),
     );
     const done = searched.filter((s) => s !== null);
-    const count = done.reduce((n, s) => n + Math.min(s.found.length, this.maxOverview), 0);
-    if (count > this.maxNodes) throw new OverCap({ counted: "matches", count, more: done.some((s) => s.found.length > this.maxOverview) });
+    // A site that says how many it matched (GitHub) counts that; else what it returned, up to maxOverview.
+    const count = done.reduce((n, s) => n + (s.total ?? Math.min(s.found.length, this.maxOverview)), 0);
+    // A site past maxOverview (which is at least maxNodes) is over on its own, though its count stops at maxOverview.
+    const more = done.some((s) => s.total === undefined && s.found.length > this.maxOverview);
+    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more });
     await Promise.all(
-      done.map(async ({ siteId, found }) => {
+      done.map(async ({ siteId, found, total }) => {
         const ok = await this.guard(siteId, () => this.addFull(siteId, found));
+        // A search that stopped short of its total (GitHub's returns at most 1,000) loads what it returned, and says so.
+        if (ok && total !== undefined && total > found.length && !this.errors.has(siteId))
+          this.errors.set(
+            siteId,
+            `The search returned only ${found.length.toLocaleString()} of the ${total.toLocaleString()} tickets it matched: narrow the query to load them all`,
+          );
         // JQL loads don't expand into other sites, so this site is done.
         if (ok) this.report(siteId, "loaded");
       }),

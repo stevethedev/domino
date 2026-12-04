@@ -7,7 +7,7 @@
 
 use super::{
     check_key, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, GitHubBackend, GitHubResult, IssueRef,
-    KEY_BATCH,
+    SearchPage, KEY_BATCH,
 };
 use crate::config::{SiteAuth, SiteConfig, SiteKind};
 use crate::jira::oauth::truncate;
@@ -119,18 +119,20 @@ impl GitHubHttp {
         }
     }
 
-    async fn search_all(&self, site: &SiteConfig, q: &str, max: Option<usize>) -> GitHubResult<Vec<Value>> {
+    async fn search_all(&self, site: &SiteConfig, q: &str, max: Option<usize>) -> GitHubResult<SearchPage> {
         let limit = max.unwrap_or(usize::MAX);
         if limit == 0 {
-            return Ok(Vec::new()); // GitHub rejects `first: 0`
+            return Ok(SearchPage { nodes: Vec::new(), total: None }); // GitHub rejects `first: 0`
         }
         let query = search_query();
         let mut out = Vec::new();
+        let mut total = None;
         let mut after: Option<String> = None;
         for _ in 0..MAX_PAGES {
             let first = PAGE_SIZE.min(limit - out.len());
             let data = self.graphql(site, &query, json!({ "q": q, "first": first, "after": after }), false).await?;
             let conn = data.get("search").unwrap_or(&Value::Null);
+            total = total.or_else(|| conn.get("issueCount").and_then(Value::as_u64));
             out.extend(nodes_of(conn)); // a page can be all hidden nodes and still have more after it
             let prev = after.take();
             after = next_cursor(conn);
@@ -139,7 +141,7 @@ impl GitHubHttp {
             }
         }
         out.truncate(limit);
-        Ok(out)
+        Ok(SearchPage { nodes: out, total })
     }
 }
 
@@ -197,7 +199,7 @@ fn describe_error(site: &SiteConfig, status: StatusCode, detail: &Value, wait: O
 
 #[async_trait]
 impl GitHubBackend for GitHubHttp {
-    async fn search(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<Vec<Value>> {
+    async fn search_page(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<SearchPage> {
         self.search_all(site, query, max_results).await
     }
 
@@ -347,6 +349,16 @@ mod tests {
             .mount(&f.server)
             .await;
         assert_eq!(f.backend.search(&f.site, "repo:a/b", Some(2)).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn search_page_says_how_many_the_search_matched_in_all() {
+        let f = fixture().await;
+        let mut reply = page(&[node("a/b#1"), node("a/b#2")], Some("more"));
+        reply["data"]["search"]["issueCount"] = json!(5000);
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(reply)).mount(&f.server).await;
+        let got = f.backend.search_page(&f.site, "repo:a/b", Some(2)).await.unwrap();
+        assert_eq!((got.nodes.len(), got.total), (2, Some(5000)));
     }
 
     #[tokio::test]

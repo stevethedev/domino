@@ -1,6 +1,6 @@
 import type { ConfigStore } from "../config/ConfigStore";
 import { siteKindOf, type ConfigFileStatus, type DominoConfig, type HealthStatus, type OAuthStatus, type SiteKind } from "../config/types";
-import type { JiraSource } from "./JiraSource";
+import type { JiraSource, SearchResult } from "./JiraSource";
 import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "./jiraTypes";
 
 /**
@@ -89,7 +89,7 @@ export class RoutingSource implements JiraSource {
     return this.kindOf(siteId) === "github" ? this.github : this.jira;
   }
 
-  fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<RawIssue[]> {
+  fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<SearchResult> {
     return this.for(siteId).fetchByJql(siteId, jql, maxResults);
   }
   fetchByKeys(siteId: string, keys: readonly string[], filter?: string): Promise<RawIssue[]> {

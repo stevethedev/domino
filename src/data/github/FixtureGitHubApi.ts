@@ -1,7 +1,7 @@
 // In-memory GitHubApi over fixtures/mock/github.json, evaluating the same small advanced-search subset as the
 // Rust mock (src-tauri/src/github/mock.rs).
 import { settle } from "../FixtureSource";
-import type { GitHubApi } from "./GitHubApi";
+import type { GhSearchPage, GitHubApi } from "./GitHubApi";
 import type { GhNode, GhViewer } from "./githubTypes";
 import { parseSearch, type SearchNode } from "./query";
 import { keyOf } from "./toRaw";
@@ -61,13 +61,14 @@ export class FixtureGitHubApi implements GitHubApi {
     return this.fixture.issues;
   }
 
-  search(siteId: string, query: string, maxResults?: number): Promise<GhNode[]> {
+  /** With the total, as GitHub's `issueCount` (and the Rust mock) give it. */
+  search(siteId: string, query: string, maxResults?: number): Promise<GhSearchPage> {
     return settle(() => {
       const viewer = this.fixture.viewer.login ?? "";
       // As GitHub's advanced search reads it: terms ANDed, with OR, NOT and groups.
       const search = parseSearch(query);
       const hits = this.nodes(siteId).filter((n) => matches(n, search, viewer));
-      return maxResults === undefined ? hits : hits.slice(0, maxResults);
+      return { nodes: maxResults === undefined ? hits : hits.slice(0, maxResults), total: hits.length };
     });
   }
 
