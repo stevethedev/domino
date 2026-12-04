@@ -42,6 +42,7 @@ describe("MultiSiteLoader", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     await new MultiSiteLoader(spy).load({ mode: "jql", jql: "statusCategory != Done" }, selected, sites);
@@ -112,6 +113,7 @@ describe("MultiSiteLoader", () => {
       fetchPriorities: (s) => (s === "partner" ? Promise.reject(new Error("403")) : inner.fetchPriorities(s)),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     const res = await new MultiSiteLoader(source).load({ mode: "jql", jql: "" }, selected, sites);
@@ -300,6 +302,7 @@ describe("MultiSiteLoader", () => {
       fetchPriorities: (s) => slow(s, () => inner.fetchPriorities(s))(),
       fetchStatusHistory: (s, ids) => slow(s, () => inner.fetchStatusHistory(s, ids))(),
       fetchStatuses: (s) => slow(s, () => inner.fetchStatuses(s))(),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => slow(s, () => inner.fetchMyself(s))(),
     };
     await new MultiSiteLoader(src).load({ mode: "jql", jql: "" }, selected, sites);
@@ -329,6 +332,7 @@ function watched(onCall: () => void, failSites: ReadonlySet<string> = new Set())
     fetchPriorities: via((s) => inner.fetchPriorities(s)),
     fetchStatusHistory: via((s, ids) => inner.fetchStatusHistory(s, ids)),
     fetchStatuses: via((s) => inner.fetchStatuses(s)),
+    fetchProjectStatuses: () => Promise.resolve([]),
     fetchMyself: via((s) => inner.fetchMyself(s)),
   };
 }
@@ -496,6 +500,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     await new MultiSiteLoader(source).load({ mode: "seed", siteId: "hedge", key: "hedge-lang/x#1", depth: 1 }, [hedge, old], [hedge, old]);
@@ -529,6 +534,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     const sites = [core, old, hedge];
@@ -565,6 +571,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     const sites = [core, old, hedge];
@@ -612,6 +619,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
   };
@@ -681,6 +689,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     const sites = [core, old, hedge];
@@ -721,6 +730,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     const sites = [core, old, hedge];
@@ -753,6 +763,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
       fetchPriorities: (s) => inner.fetchPriorities(s),
       fetchStatusHistory: (s, ids) => inner.fetchStatusHistory(s, ids),
       fetchStatuses: (s) => inner.fetchStatuses(s),
+      fetchProjectStatuses: () => Promise.resolve([]),
       fetchMyself: (s) => inner.fetchMyself(s),
     };
     const res = await new MultiSiteLoader(source).load({ mode: "seed", siteId: "core", key: "CORE-1", depth: 1 }, [core, old], [core, old]);

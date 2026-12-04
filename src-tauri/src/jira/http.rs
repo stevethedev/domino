@@ -307,6 +307,13 @@ impl JiraBackend for HttpBackend {
         self.send(site, Method::GET, "/rest/api/3/status", None).await
     }
 
+    async fn project_statuses(&self, site: &SiteConfig, project: &str) -> JiraResult<Value> {
+        if !crate::jira::is_project_key(project) {
+            return Err(format!("\"{project}\" is not a valid project key"));
+        }
+        self.send(site, Method::GET, &format!("/rest/api/3/project/{project}/statuses"), None).await
+    }
+
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>> {
         let mut all = Vec::new();
         // A site has a handful of priorities; the page cap only guards against a server that never says isLast.
@@ -568,6 +575,19 @@ mod tests {
         assert_eq!(logs[0]["changeHistories"].as_array().unwrap().len(), 2);
 
         f.backend.status_history(&acme(&f), &["1; DROP".into()]).await.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn project_statuses_ask_for_a_valid_project_only() {
+        let f = fixture().await;
+        let types = json!([{ "name": "Bug", "statuses": [{ "id": "1", "name": "Open" }] }]);
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/project/CORE/statuses"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(types.clone()))
+            .mount(&f.server)
+            .await;
+        assert_eq!(f.backend.project_statuses(&acme(&f), "CORE").await.unwrap(), types);
+        f.backend.project_statuses(&acme(&f), "../myself").await.unwrap_err();
     }
 
     #[tokio::test]

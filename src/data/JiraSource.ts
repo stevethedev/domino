@@ -1,4 +1,13 @@
-import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "./jiraTypes";
+import type {
+  RawIssue,
+  RawIssueChangeLog,
+  RawLinkType,
+  RawPriority,
+  RawProjectIssueType,
+  RawRemoteLink,
+  RawStatusDef,
+  RawUser,
+} from "./jiraTypes";
 
 /** Raw, Jira-shaped data access for one site at a time (GitHub sites included: see github/GitHubSource.ts). */
 export interface JiraSource {
@@ -20,6 +29,8 @@ export interface JiraSource {
   /** Status changes for these issues (Jira ids), all pages merged. */
   fetchStatusHistory(siteId: string, issueIds: readonly string[]): Promise<RawIssueChangeLog[]>;
   fetchStatuses(siteId: string): Promise<RawStatusDef[]>;
+  /** A project's issue types, each with the statuses it can be in. On GitHub sites, the project is ignored. */
+  fetchProjectStatuses(siteId: string, project: string): Promise<RawProjectIssueType[]>;
   /** The signed-in user on this site (`GET /myself`). */
   fetchMyself(siteId: string): Promise<RawUser>;
 }

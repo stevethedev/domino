@@ -70,3 +70,33 @@ describe("byStatus", () => {
     ]);
   });
 });
+
+describe("values the sites list", () => {
+  it("adds statuses the tickets counted don't have, uncounted, in their category's place", () => {
+    const issues = [{ ...node("A-1"), statusName: "Done", statusCategory: "done" as const }];
+    const more = [
+      { name: "Backlog", category: "todo" as const },
+      { name: "Done", category: "done" as const },
+      { name: "Review", category: "inprogress" as const },
+    ];
+    expect(byStatus(issues, more)).toEqual([
+      ["Backlog", null],
+      ["Review", null],
+      ["Done", 1],
+    ]);
+  });
+
+  it("adds priorities in the sites' order, uncounted", () => {
+    const issues = [node("A-1", { name: "Low", rank: 3 }), node("A-2")];
+    expect(
+      byPriority(issues, [
+        { name: "Highest", rank: 0 },
+        { name: "Low", rank: 3 },
+      ]),
+    ).toEqual([
+      ["Highest", null],
+      ["Low", 1],
+      ["", 1],
+    ]);
+  });
+});

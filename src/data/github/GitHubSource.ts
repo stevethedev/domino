@@ -1,5 +1,14 @@
 import type { JiraSource } from "../JiraSource";
-import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "../jiraTypes";
+import type {
+  RawIssue,
+  RawIssueChangeLog,
+  RawLinkType,
+  RawPriority,
+  RawProjectIssueType,
+  RawRemoteLink,
+  RawStatusDef,
+  RawUser,
+} from "../jiraTypes";
 import type { GitHubApi } from "./GitHubApi";
 import type { GhNode } from "./githubTypes";
 import { inRepoScope, type RepoScope, repoScopeOf } from "./query";
@@ -170,6 +179,11 @@ export class GitHubSource implements JiraSource {
 
   fetchStatuses(): Promise<RawStatusDef[]> {
     return Promise.resolve([...GITHUB_STATUSES]);
+  }
+
+  /** Issues and pull requests, with every status (pull requests' review states included). */
+  fetchProjectStatuses(): Promise<RawProjectIssueType[]> {
+    return Promise.resolve(["Issue", "Pull request"].map((name) => ({ name, statuses: [...GITHUB_STATUSES] })));
   }
 
   async fetchMyself(siteId: string): Promise<RawUser> {

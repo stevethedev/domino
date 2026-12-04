@@ -1,5 +1,5 @@
 import { siteKindOf, type SiteConfig } from "../config/types";
-import type { RawIssue, RawLinkedIssue, RawPriority, RawSiteData, RawStatus, RawVersion } from "../data/jiraTypes";
+import type { RawIssue, RawLinkedIssue, RawPriority, RawSiteData, RawStatusCategoryKey, RawVersion } from "../data/jiraTypes";
 import { addressId, linkedSite, siblingsOf } from "../data/siteScope";
 import { ticketUrl } from "../data/ticketKey";
 import { getOrThrow } from "../lib/guards";
@@ -17,7 +17,7 @@ export type BuildInput = {
   data: readonly RawSiteData[];
 };
 
-function statusCategoryOf(status: RawStatus | undefined): StatusCategory {
+export function statusCategoryOf(status: { statusCategory?: { key: RawStatusCategoryKey } } | undefined): StatusCategory {
   switch (status?.statusCategory?.key) {
     case "new":
       return "todo";

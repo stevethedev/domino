@@ -355,6 +355,21 @@ impl JiraBackend for MockBackend {
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>> {
         Ok(self.site_data(site)?.get("priorities").and_then(Value::as_array).cloned().unwrap_or_default())
     }
+
+    /// The issue types the project's fixtures use, each allowed any of the site's statuses.
+    async fn project_statuses(&self, site: &SiteConfig, project: &str) -> JiraResult<Value> {
+        let data = self.site_data(site)?;
+        let statuses = data.get("statuses").cloned().unwrap_or_else(|| json!([]));
+        let prefix = format!("{project}-");
+        let mut types: Vec<&str> = issues(data)
+            .filter(|i| str_at(i, "/key").starts_with(&prefix))
+            .map(|i| str_at(i, "/fields/issuetype/name"))
+            .filter(|t| !t.is_empty())
+            .collect();
+        types.sort_unstable();
+        types.dedup();
+        Ok(Value::Array(types.into_iter().map(|name| json!({ "name": name, "statuses": statuses })).collect()))
+    }
 }
 
 #[cfg(test)]
@@ -471,6 +486,18 @@ mod tests {
         assert!(pay1["fields"]["resolutiondate"].is_string());
         let statuses = b.statuses(partner).await.unwrap();
         assert_ne!(statuses.as_array().map(Vec::len), Some(0), "the fixture lists statuses");
+    }
+
+    #[tokio::test]
+    async fn serves_a_projects_issue_types_with_the_sites_statuses() {
+        let b = MockBackend::new(HashSet::new()).unwrap();
+        let c = cfg();
+        let types = b.project_statuses(c.site("acme").unwrap(), "WEB").await.unwrap();
+        let types = types.as_array().unwrap();
+        assert!(!types.is_empty());
+        assert!(types.iter().all(|t| t["statuses"].as_array().is_some_and(|s| !s.is_empty())));
+        let none = b.project_statuses(c.site("acme").unwrap(), "NOPE").await.unwrap();
+        assert_eq!(none, json!([]));
     }
 
     #[tokio::test]
