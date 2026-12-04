@@ -42,6 +42,8 @@ pub(crate) trait JiraBackend: Send + Sync {
     async fn project_statuses(&self, site: &SiteConfig, project: &str) -> JiraResult<Value>;
     /// `GET /rest/api/3/user/search`: up to [`USER_SEARCH_MAX`] users whose name or email matches `query`.
     async fn find_users(&self, site: &SiteConfig, query: &str) -> JiraResult<Vec<Value>>;
+    /// `GET /rest/api/3/user/assignable/search`: up to [`USER_SEARCH_MAX`] users who can be assigned the project's tickets.
+    async fn assignable_users(&self, site: &SiteConfig, project: &str) -> JiraResult<Vec<Value>>;
 }
 
 /// The most users one [`JiraBackend::find_users`] returns: as many, and the answer may be cut short.

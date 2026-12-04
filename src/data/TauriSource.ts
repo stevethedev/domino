@@ -48,6 +48,9 @@ export class TauriSource implements JiraSource {
   findUsers(siteId: string, query: string): Promise<RawUser[]> {
     return invoke("find_users", { siteId, query });
   }
+  fetchAssignableUsers(siteId: string, project: string): Promise<RawUser[]> {
+    return invoke("fetch_assignable_users", { siteId, project });
+  }
   fetchMyself(siteId: string): Promise<RawUser> {
     return invoke("fetch_myself", { siteId });
   }

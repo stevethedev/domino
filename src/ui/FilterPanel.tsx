@@ -45,6 +45,12 @@ export function valueCount(siteCounts: ValueCounts | undefined, value: string, s
   return n === 0 && searched === null ? null : { n, atLeast: siteCounts !== undefined };
 }
 
+/** The sites counted none of the query's tickets under `value`, on every site. */
+export const isNoneOnTheSites = (counts: ValueCounts, value: string): boolean => {
+  const c = Object.hasOwn(counts, value) ? counts[value] : undefined;
+  return c?.exact === true && c.n === 0;
+};
+
 const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
 const countTitle = (c: ShownCount): string | undefined =>
   c === null
@@ -116,6 +122,7 @@ function FilterMenu({
   onHidden,
   display = (v) => v,
   counting,
+  dropUncounted = false,
 }: {
   label: string;
   options: readonly Option[];
@@ -124,10 +131,14 @@ function FilterMenu({
   display?: (value: string) => string;
   /** Counting the values on the whole query: asked for when the menu first opens. */
   counting?: Readonly<{ counts: ValueCounts | undefined; onOpen: (values: string[]) => void }>;
+  /** Leave out a value only the sites list once they count none of the query's tickets under it (a list of everyone who could be). */
+  dropUncounted?: boolean;
 }): ReactElement {
   const [opened, setOpened] = useState(false);
+  const counts = counting?.counts;
+  const kept = dropUncounted && counts ? options.filter(([v, n]) => !(n === null && isNoneOnTheSites(counts, v))) : options;
   // A hidden value no ticket has (a load narrowed by it left them out) stays listed, so it can be shown again.
-  const listed: readonly Option[] = [...options, ...hidden.filter((h) => !options.some(([v]) => v === h)).map((h): Option => [h, 0])];
+  const listed: readonly Option[] = [...kept, ...hidden.filter((h) => !kept.some(([v]) => v === h)).map((h): Option => [h, 0])];
   const hiddenHere = listed.filter(([v]) => hidden.includes(v)).length;
   // Esc and a click elsewhere close it, as the other menus do, so opening one closes the rest.
   const { ref, onKeyDown } = useDetailsMenu();
@@ -362,7 +373,8 @@ export function FilterPanel({
       <FilterMenu
         label="Assignee"
         counting={counting("assignee")}
-        options={tally(issues, FIELD_VALUE.assignee)}
+        options={withValues(tally(issues, FIELD_VALUE.assignee), serverValues?.assignees ?? [])}
+        dropUncounted
         hidden={f.hiddenAssignees}
         onHidden={(hiddenAssignees) => {
           setIssues({ hiddenAssignees });

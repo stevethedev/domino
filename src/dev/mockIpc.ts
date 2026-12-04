@@ -223,6 +223,8 @@ export function installMockIpc(): Promise<void> {
         return wrap(() => source.fetchProjectStatuses(site(siteId).id, str("project")));
       case "find_users":
         return wrap(() => source.findUsers(site(siteId).id, str("query")));
+      case "fetch_assignable_users":
+        return wrap(() => source.fetchAssignableUsers(site(siteId).id, str("project")));
       case "fetch_myself":
         return wrap(() => source.fetchMyself(site(siteId).id));
       case "set_secret": {

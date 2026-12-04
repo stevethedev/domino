@@ -324,6 +324,15 @@ impl JiraBackend for HttpBackend {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
+    async fn assignable_users(&self, site: &SiteConfig, project: &str) -> JiraResult<Vec<Value>> {
+        if !crate::jira::is_project_key(project) {
+            return Err(format!("\"{project}\" is not a valid project key"));
+        }
+        let path = format!("/rest/api/3/user/assignable/search?project={project}&maxResults={}", crate::jira::USER_SEARCH_MAX);
+        let v = self.send(site, Method::GET, &path, None).await?;
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>> {
         let mut all = Vec::new();
         // A site has a handful of priorities; the page cap only guards against a server that never says isLast.
@@ -613,6 +622,21 @@ mod tests {
             .await;
         assert_eq!(Value::Array(f.backend.find_users(&acme(&f), "Ada & Co").await.unwrap()), users);
         f.backend.find_users(&acme(&f), "  ").await.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn assignable_users_ask_for_a_valid_project_only() {
+        let f = fixture().await;
+        let users = json!([{ "accountId": "a1", "displayName": "Ada" }]);
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/user/assignable/search"))
+            .and(query_param("project", "CORE"))
+            .and(query_param("maxResults", "100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(users.clone()))
+            .mount(&f.server)
+            .await;
+        assert_eq!(Value::Array(f.backend.assignable_users(&acme(&f), "CORE").await.unwrap()), users);
+        f.backend.assignable_users(&acme(&f), "CORE&x=1").await.unwrap_err();
     }
 
     #[tokio::test]

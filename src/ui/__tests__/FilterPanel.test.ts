@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphNode, Priority, StatusCategory } from "../../graph/types";
-import { byPriority, byStatus, valueCount } from "../FilterPanel";
+import { byPriority, byStatus, isNoneOnTheSites, valueCount } from "../FilterPanel";
 
 const node = (key: string, priority?: Priority): GraphNode => ({
   uid: `a:${key}`,
@@ -124,5 +124,12 @@ describe("valueCount", () => {
   it("is none where no ticket counted has the value", () => {
     expect(valueCount(undefined, "Done", null)).toBeNull();
     expect(valueCount({ Done: { n: 0, exact: false } }, "Done", null)).toBeNull();
+  });
+});
+
+describe("isNoneOnTheSites", () => {
+  it("is true only where every site counted none", () => {
+    const counts = { Ann: { n: 0, exact: true }, Bo: { n: 0, exact: false }, Cy: { n: 2, exact: true } };
+    expect(["Ann", "Bo", "Cy", "Dee", "constructor"].filter((v) => isNoneOnTheSites(counts, v))).toEqual(["Ann"]);
   });
 });

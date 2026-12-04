@@ -137,6 +137,9 @@ export class RoutingSource implements JiraSource {
   findUsers(siteId: string, query: string): Promise<RawUser[]> {
     return this.for(siteId).findUsers(siteId, query);
   }
+  fetchAssignableUsers(siteId: string, project: string): Promise<RawUser[]> {
+    return this.for(siteId).fetchAssignableUsers(siteId, project);
+  }
   fetchMyself(siteId: string): Promise<RawUser> {
     return this.for(siteId).fetchMyself(siteId);
   }

@@ -3,6 +3,7 @@ import type { SiteConfig } from "../config/types";
 import { fetchFilterValues, type ServerFilterValues } from "../data/filterValues";
 import type { JiraSource } from "../data/JiraSource";
 import type { RawSiteData } from "../data/jiraTypes";
+import type { SiteSearch } from "../data/MultiSiteLoader";
 import type { GraphNode } from "../graph/types";
 
 /**
@@ -11,14 +12,14 @@ import type { GraphNode } from "../graph/types";
  */
 export function useServerFilterValues(
   source: JiraSource,
-  searched: Readonly<{ nodes: readonly GraphNode[]; data: readonly RawSiteData[] }> | undefined,
+  searched: Readonly<{ nodes: readonly GraphNode[]; data: readonly RawSiteData[]; searches?: readonly SiteSearch[] }> | undefined,
   sites: readonly SiteConfig[],
 ): ServerFilterValues | undefined {
   const [answer, setAnswer] = useState<{ for: typeof searched; values: ServerFilterValues } | null>(null);
   useEffect(() => {
     if (!searched) return undefined;
     let cancelled = false;
-    void fetchFilterValues(source, searched.nodes, searched.data, sites).then((values) => {
+    void fetchFilterValues(source, searched.nodes, searched.data, sites, searched.searches).then((values) => {
       if (!cancelled) setAnswer({ for: searched, values });
     });
     return (): void => {
