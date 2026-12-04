@@ -2,7 +2,9 @@ import { siteKindOf, type SiteConfig } from "../config/types";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import { NO_PRIORITY, UNASSIGNED } from "../graph/visible";
 import { combineGitHubQuery } from "./github/query";
-import { USER_SEARCH_MAX, type JiraSource } from "./JiraSource";
+import { pooled } from "../lib/pooled";
+import { lookUpAssignees } from "./assigneeLookup";
+import type { JiraSource } from "./JiraSource";
 import { combineJql } from "./jqlPresets";
 import type { SiteSearch } from "./MultiSiteLoader";
 import type { AssigneeAccounts } from "./narrowQuery";
@@ -95,67 +97,6 @@ function gitHubClause(field: CountField, value: string): Clause {
       // The filters look at a ticket's first assignee; `assignee:` would match any of them.
       return null;
   }
-}
-
-/** Runs `tasks` with at most `limit` in flight, in order. */
-async function pooled<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<T[]> {
-  const out: T[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < tasks.length) {
-      const i = next++;
-      out[i] = await tasks[i]();
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
-  return out;
-}
-
-/** The most user lookups one count of the Assignee filter makes. */
-export const MAX_LOOKUPS = 100;
-
-/**
- * Each Jira site's account ids for these assignee names: the users the site lists under each name,
- * with those `seen` (on its tickets, or listed as assignable). A name nobody on the site has gets
- * none, so its count there is 0; a name the site can't settle (the lookup failed, was cut short
- * without it, or wasn't made) stays as seen. Names with no ids yet on a site are looked up first,
- * MAX_LOOKUPS in all. Jira lists active users only, so like the ids seen, this takes a name to be
- * the people found.
- */
-export async function lookUpAssignees(
-  source: JiraSource,
-  sites: readonly SiteConfig[],
-  siteIds: readonly string[],
-  names: readonly string[],
-  seen: Readonly<Record<string, AssigneeAccounts>> = {},
-): Promise<Record<string, AssigneeAccounts>> {
-  const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
-  const isSeen = ([siteId, name]: readonly [string, string]): boolean => Object.hasOwn(seen[siteId] ?? {}, name);
-  const all = [...new Set(siteIds)]
-    .filter((id) => jira.has(id))
-    .flatMap((siteId) => names.filter((n) => n !== UNASSIGNED && n.trim()).map((name) => [siteId, name] as const));
-  const asks = [...all.filter((a) => !isSeen(a)), ...all.filter(isSeen)].slice(0, MAX_LOOKUPS);
-  const found = await pooled(
-    asks.map(([siteId, name]) => async (): Promise<readonly string[] | null> => {
-      try {
-        const users = await source.findUsers(siteId, name);
-        const ids = users.flatMap((u) => (u.displayName === name && typeof u.accountId === "string" ? [u.accountId] : []));
-        return ids.length || users.length < USER_SEARCH_MAX ? ids : null;
-      } catch {
-        return null;
-      }
-    }),
-    CONCURRENCY,
-  );
-  const out = Object.fromEntries(Object.entries(seen).map(([siteId, byName]) => [siteId, { ...byName }]));
-  asks.forEach(([siteId, name], i) => {
-    const ids = found[i];
-    if (ids === null) return;
-    const bySite = (out[siteId] ??= {});
-    const known = Object.hasOwn(bySite, name) ? (bySite[name] ?? []) : [];
-    bySite[name] = [...new Set([...known, ...ids])].sort();
-  });
-  return out;
 }
 
 /** Searches each site's search may spend counting the values past the first MAX_COUNTED_VALUES. */

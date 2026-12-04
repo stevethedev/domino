@@ -9,16 +9,15 @@ import { GitHubSource } from "../github/GitHubSource";
 import type { JiraSource } from "../JiraSource";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
 import { assigneeAccountsOf } from "../narrowQuery";
+import { lookUpAssignees, MAX_LOOKUPS } from "../assigneeLookup";
 import { USER_SEARCH_MAX } from "../JiraSource";
 import {
   countInGroups,
   countValues,
   FIELD_VALUE,
-  lookUpAssignees,
   MAX_COUNTED_VALUES,
   MAX_GROUP,
   MAX_GROUP_SEARCHES,
-  MAX_LOOKUPS,
   valueClause,
   type CountField,
 } from "../valueCounts";
