@@ -9,7 +9,7 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
-import type { JiraSource } from "./JiraSource";
+import type { JiraSource, SearchResult } from "./JiraSource";
 import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
 import { exampleKey, isTicketKey } from "./ticketKey";
@@ -220,7 +220,7 @@ class LoadRun {
    */
   private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
     const searched = await Promise.all(
-      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[] } | null> => {
+      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[]; total?: number } | null> => {
         const isGitHub = siteKindOf(site) === "github";
         const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
         if (!q) {
@@ -228,24 +228,41 @@ class LoadRun {
           this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
           return null;
         }
-        let found: RawIssue[] = [];
+        let result: SearchResult = { issues: [] };
         const ok = await this.guard(site.id, async () => {
-          found = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
+          result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
         });
-        return ok ? { siteId: site.id, found } : null;
+        return ok ? { siteId: site.id, found: result.issues, total: result.total } : null;
       }),
     );
     const done = searched.filter((s) => s !== null);
-    const more = done.some((s) => s.found.length > this.maxOverview);
-    const kept = done.map((s) => ({ siteId: s.siteId, found: this.narrowed(s.siteId, s.found, narrow) }));
-    const count = kept.reduce((n, s) => n + Math.min(s.found.length, this.maxOverview), 0);
-    if (count > this.maxNodes || (more && narrow && hasIssueFilters(narrow))) {
-      throw new OverCap({ counted: "matches", count, more }, await this.overviewOf(done));
-    }
+    // A site that stopped short (GitHub's search returns at most 1,000; Jira's is searched to maxOverview + 1)
+    // counts its total where it says one, else maxOverview and more; one that didn't counts what the filters keep.
+    const kept = done.map(({ siteId, found, total }) => {
+      const short = total === undefined ? found.length > this.maxOverview : total > found.length;
+      const narrowed = this.narrowed(siteId, found, narrow);
+      return {
+        siteId,
+        found: narrowed,
+        returned: found.length,
+        total,
+        short,
+        count: short ? (total ?? this.maxOverview) : narrowed.length,
+      };
+    });
+    const count = kept.reduce((n, s) => n + s.count, 0);
+    // A Jira site past maxOverview (which is at least maxNodes) is over on its own, though its count stops there.
+    const more = kept.some((s) => s.short && s.total === undefined);
+    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more }, await this.overviewOf(done));
     try {
       await Promise.all(
-        kept.map(async ({ siteId, found }) => {
+        kept.map(async ({ siteId, found, returned, total, short }) => {
           const ok = await this.guard(siteId, () => this.addFull(siteId, found));
+          if (ok && short && total !== undefined && !this.errors.has(siteId))
+            this.errors.set(
+              siteId,
+              `The search returned only ${returned.toLocaleString()} of the ${total.toLocaleString()} tickets it matched: narrow the query to load them all`,
+            );
           // JQL loads don't expand into other sites, so this site is done.
           if (ok) this.report(siteId, "loaded");
         }),
