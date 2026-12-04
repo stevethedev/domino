@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphNode, Priority, StatusCategory } from "../../graph/types";
-import { byPriority, byStatus } from "../FilterPanel";
+import { byPriority, byStatus, valueCount } from "../FilterPanel";
 
 const node = (key: string, priority?: Priority): GraphNode => ({
   uid: `a:${key}`,
@@ -98,5 +98,31 @@ describe("values the sites list", () => {
       ["Low", 1],
       ["", 1],
     ]);
+  });
+});
+
+describe("valueCount", () => {
+  it("shows the sites' count for the whole query where every site gave one", () => {
+    expect(valueCount({ Done: { n: 12, exact: true } }, "Done", 3)).toEqual({ n: 12, atLeast: false });
+    expect(valueCount({ Done: { n: 0, exact: true } }, "Done", null)).toEqual({ n: 0, atLeast: false });
+  });
+
+  it("marks a lower bound where some site couldn't count the value", () => {
+    expect(valueCount({ Done: { n: 7, exact: false } }, "Done", 3)).toEqual({ n: 7, atLeast: true });
+    expect(valueCount({ Done: { n: 0, exact: false } }, "Done", 3)).toEqual({ n: 3, atLeast: true });
+  });
+
+  it("marks the tickets searched's count as a lower bound for a value the sites didn't count", () => {
+    expect(valueCount({ Other: { n: 4, exact: true } }, "Done", 3)).toEqual({ n: 3, atLeast: true });
+    expect(valueCount({}, "constructor", 2)).toEqual({ n: 2, atLeast: true });
+  });
+
+  it("shows the tickets searched's count plainly until the sites have counted", () => {
+    expect(valueCount(undefined, "Done", 3)).toEqual({ n: 3, atLeast: false });
+  });
+
+  it("is none where no ticket counted has the value", () => {
+    expect(valueCount(undefined, "Done", null)).toBeNull();
+    expect(valueCount({ Done: { n: 0, exact: false } }, "Done", null)).toBeNull();
   });
 });

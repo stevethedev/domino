@@ -9,7 +9,7 @@ import { GitHubSource } from "../github/GitHubSource";
 import type { JiraSource } from "../JiraSource";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
 import { assigneeAccountsOf } from "../narrowQuery";
-import { countValues, MAX_COUNTED_VALUES, valueClause, type CountField } from "../valueCounts";
+import { countValues, FIELD_VALUE, MAX_COUNTED_VALUES, valueClause, type CountField } from "../valueCounts";
 
 const sites = mockConfig.sites;
 
@@ -39,27 +39,19 @@ describe("valueClause", () => {
 
 /** Against the fixtures: each count the sites give is exactly how many tickets Domino puts under the value. */
 describe("countValues matches what the filters count", () => {
-  const valueOf: Record<CountField, (n: GraphNode) => string> = {
-    category: (n) => n.statusCategory,
-    status: (n) => n.statusName,
-    type: (n) => n.issueType,
-    assignee: (n) => n.assigneeName ?? UNASSIGNED,
-    priority: (n) => n.priority?.name ?? NO_PRIORITY,
-  };
-
   async function check(source: JiraSource, siteId: string): Promise<number> {
     const site = getOrThrow(new Map(sites.map((s) => [s.id, s])), siteId);
     const query = site.baseJql ?? "";
     const nodes = (await source.fetchByJql(siteId, query)).map((i) => issueNode(i, site));
     const accounts = assigneeAccountsOf(nodes, [...new Set(nodes.flatMap((n) => n.assigneeName ?? []))], sites);
     let exact = 0;
-    for (const field of Object.keys(valueOf) as CountField[]) {
-      const values = [...new Set(nodes.map(valueOf[field]))];
+    for (const field of Object.keys(FIELD_VALUE) as CountField[]) {
+      const values = [...new Set(nodes.map(FIELD_VALUE[field]))];
       const counts = await countValues(source, [{ siteId, query }], sites, field, values, accounts);
       for (const v of values) {
-        const n = counts[v];
-        if (n === null) continue;
-        expect(n, `${field} ${v}`).toBe(nodes.filter((x) => valueOf[field](x) === v).length);
+        const c = getOrThrow(new Map(Object.entries(counts)), v);
+        if (!c.exact) continue;
+        expect(c.n, `${field} ${v}`).toBe(nodes.filter((x) => FIELD_VALUE[field](x) === v).length);
         exact++;
       }
     }
@@ -76,21 +68,50 @@ describe("countValues matches what the filters count", () => {
 });
 
 describe("countValues", () => {
-  it("sums the sites, says null where one can't count or fails, and counts a bounded number of values", async () => {
-    const source = new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"]));
+  const searchedNode = (siteId: string, key: string, assigneeName?: string): GraphNode => ({
+    uid: `${siteId}:${key}`,
+    siteId,
+    siteLabel: siteId,
+    key,
+    summary: key,
+    issueType: "Story",
+    statusName: "To Do",
+    statusCategory: "todo",
+    url: "",
+    ghost: false,
+    assigneeName,
+  });
+
+  it("sums the sites, and counts a bounded number of values", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
     const count = vi.spyOn(source, "countByJql");
     const searches = [
       { siteId: "acme", query: "project = CORE" },
       { siteId: "acme", query: "project = WEB" },
     ];
     const one = async (query: string): Promise<number> => (await source.fetchByJql("acme", `(${query}) AND statusCategory = 3`)).length;
-    const both = await countValues(source, searches, sites, "category", ["done", "unknown"]);
-    expect(both).toEqual({ done: (await one("project = CORE")) + (await one("project = WEB")), unknown: null }); // Jira can't count "unknown"
-    const failing = await countValues(source, [{ siteId: "partner", query: "project = PAY" }], sites, "status", ["Done"]);
-    expect(failing).toEqual({ Done: null });
+    const both = await countValues(source, searches, sites, "category", ["done"]);
+    expect(both).toEqual({ done: { n: (await one("project = CORE")) + (await one("project = WEB")), exact: true } });
     count.mockClear();
     const many = Array.from({ length: MAX_COUNTED_VALUES + 10 }, (_, i) => `S${i}`);
     expect(Object.keys(await countValues(source, [searches[0]], sites, "status", many))).toHaveLength(MAX_COUNTED_VALUES);
     expect(count).toHaveBeenCalledTimes(MAX_COUNTED_VALUES);
+  });
+
+  it("lets a site's tickets searched stand in where it can't count a value, or fails to, as a lower bound", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"]));
+    const searches = [
+      { siteId: "acme", query: "project = CORE" },
+      { siteId: "partner", query: "project = PAY" },
+    ];
+    const searched = [searchedNode("partner", "PAY-1", "Priya Raman"), searchedNode("partner", "PAY-2", "Priya Raman")];
+    const onAcme = await source.countByJql("acme", '(project = CORE) AND assignee in ("acc-priya-raman")');
+    expect(onAcme).toBeGreaterThan(0);
+    // Acme counts Priya by her account id; Partner fails, so its two tickets searched stand in.
+    const accounts = { acme: { "Priya Raman": ["acc-priya-raman"] } };
+    const counts = await countValues(source, searches, sites, "assignee", ["Priya Raman"], accounts, searched);
+    expect(counts).toEqual({ "Priya Raman": { n: onAcme + 2, exact: false } });
+    // Jira can't count "unknown" on any site, and none were searched.
+    expect(await countValues(source, [searches[0]], sites, "category", ["unknown"])).toEqual({ unknown: { n: 0, exact: false } });
   });
 });
