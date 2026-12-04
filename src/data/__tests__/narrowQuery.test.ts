@@ -60,7 +60,7 @@ describe("narrowed searches keep everything the filters show", () => {
 
   async function check(source: JiraSource, siteId: string, base: string, narrowed: (f: IssueFilters) => string): Promise<number> {
     const site = getOrThrow(sites, siteId);
-    const all = await source.fetchByJql(siteId, base);
+    const all = (await source.fetchByJql(siteId, base)).issues;
     const nodes = all.map((i) => issueNode(i, site));
     const filters: IssueFilters[] = [
       ...[...new Set(nodes.map((n) => n.statusCategory))].map((c) => hide({ hiddenCategories: [c] })),
@@ -71,7 +71,7 @@ describe("narrowed searches keep everything the filters show", () => {
     let narrowedAny = 0;
     for (const f of filters) {
       const shown = nodes.filter((n) => passesIssueFilters(n, f)).map((n) => n.key);
-      const found = (await source.fetchByJql(siteId, narrowed(f))).map((i) => i.key);
+      const found = (await source.fetchByJql(siteId, narrowed(f))).issues.map((i) => i.key);
       expect(found, JSON.stringify(f)).toEqual(expect.arrayContaining(shown));
       if (found.length < all.length) narrowedAny++;
     }

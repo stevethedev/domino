@@ -1,4 +1,4 @@
-import type { JiraSource } from "./JiraSource";
+import type { JiraSource, SearchResult } from "./JiraSource";
 import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "./jiraTypes";
 import type { MockSite } from "./mockData";
 import { combineJql, keysJql } from "./jqlPresets";
@@ -26,19 +26,20 @@ export class FixtureSource implements JiraSource {
   }
 
   async countByJql(siteId: string, jql: string): Promise<number> {
-    return (await this.fetchByJql(siteId, jql)).length;
+    return (await this.fetchByJql(siteId, jql)).issues.length;
   }
 
-  fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<RawIssue[]> {
+  /** No total, as Jira's search gives none. */
+  fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<SearchResult> {
     return settle(() => {
       const clauses = parseMockJql(jql);
       const hits = this.site(siteId).issues.filter((i) => matchesMockJql(i, clauses));
-      return maxResults === undefined ? hits : hits.slice(0, maxResults);
+      return { issues: maxResults === undefined ? hits : hits.slice(0, maxResults) };
     });
   }
 
-  fetchByKeys(siteId: string, keys: readonly string[], filter?: string): Promise<RawIssue[]> {
-    return this.fetchByJql(siteId, keysJql(keys, filter), keys.length);
+  async fetchByKeys(siteId: string, keys: readonly string[], filter?: string): Promise<RawIssue[]> {
+    return (await this.fetchByJql(siteId, keysJql(keys, filter), keys.length)).issues;
   }
 
   async fetchEpic(siteId: string, key: string, filter?: string): Promise<{ epic: RawIssue; children: RawIssue[] }> {
@@ -46,7 +47,7 @@ export class FixtureSource implements JiraSource {
     const epic = s.issues.find((i) => i.key === key);
     if (!epic) throw new Error(`Issue ${key} does not exist`);
     if (epic.fields.issuetype?.name !== "Epic") throw new Error(`${key} is not an epic`);
-    return { epic, children: await this.fetchByJql(siteId, combineJql(filter ?? "", `parent = ${key}`)) };
+    return { epic, children: (await this.fetchByJql(siteId, combineJql(filter ?? "", `parent = ${key}`))).issues };
   }
 
   fetchIssue(siteId: string, key: string): Promise<RawIssue> {
