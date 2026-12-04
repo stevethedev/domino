@@ -58,7 +58,9 @@ const strings = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(str
 function parseNarrowAccounts(raw: unknown): Record<string, Record<string, string[]>> {
   return Object.fromEntries(
     Object.entries(record(raw) ?? {}).flatMap(([siteId, names]) => {
-      const byName = Object.entries(record(names) ?? {}).flatMap(([name, ids]) => (strings(ids).length ? [[name, strings(ids)]] : []));
+      const byName = Object.entries(record(names) ?? {})
+        .map(([name, ids]) => [name, strings(ids)] as const)
+        .filter(([, ids]) => ids.length > 0);
       return byName.length ? [[siteId, Object.fromEntries(byName)]] : [];
     }),
   );
