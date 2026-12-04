@@ -93,6 +93,7 @@ pub fn try_run() -> tauri::Result<()> {
             commands::fetch_link_types,
             commands::fetch_status_history,
             commands::fetch_statuses,
+            commands::fetch_project_statuses,
             commands::fetch_priorities,
             commands::cache_get,
             commands::cache_put,

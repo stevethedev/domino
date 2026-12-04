@@ -113,6 +113,9 @@ export type RawChangeHistory = { id?: string; created: string | number; items: R
 /** One issue's entry in `POST /rest/api/3/changelog/bulkfetch` → `issueChangeLogs`. */
 export type RawIssueChangeLog = { issueId: string; changeHistories: RawChangeHistory[] };
 
+/** `GET /rest/api/3/project/{key}/statuses` item: an issue type and the statuses it can be in. Unvalidated. */
+export type RawProjectIssueType = { name?: string; statuses?: RawStatusDef[] };
+
 /** `GET /rest/api/3/status` item. */
 /** `statusCategory` is optional: like issues, this arrives as unvalidated Jira JSON. */
 export type RawStatusDef = { id: string; name: string; statusCategory?: { key: RawStatusCategoryKey; name?: string } };

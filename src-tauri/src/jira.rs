@@ -38,6 +38,8 @@ pub(crate) trait JiraBackend: Send + Sync {
     async fn statuses(&self, site: &SiteConfig) -> JiraResult<Value>;
     /// Every priority (`id`, `name`, `iconUrl`, ...), in the site's configured order: most severe first.
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>>;
+    /// `GET /rest/api/3/project/{key}/statuses`: the project's issue types, each with the statuses it can be in.
+    async fn project_statuses(&self, site: &SiteConfig, project: &str) -> JiraResult<Value>;
 }
 
 /// The JQL before any `ORDER BY` (any whitespace around the keywords, like the TS `combineJql`).
@@ -73,6 +75,13 @@ pub(crate) fn and_filter(clause: &str, filter: Option<&str>) -> String {
 
 pub(crate) fn is_issue_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A project key as Jira allows it (`CORE`, `WEB2`, `MY_PROJ`), so it's safe in a URL path.
+pub(crate) fn is_project_key(s: &str) -> bool {
+    s.len() <= 255
+        && s.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 pub(crate) fn is_issue_key(s: &str) -> bool {

@@ -1,5 +1,14 @@
 import type { JiraSource, SearchResult } from "./JiraSource";
-import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "./jiraTypes";
+import type {
+  RawIssue,
+  RawIssueChangeLog,
+  RawLinkType,
+  RawPriority,
+  RawProjectIssueType,
+  RawRemoteLink,
+  RawStatusDef,
+  RawUser,
+} from "./jiraTypes";
 import type { MockSite } from "./mockData";
 import { combineJql, keysJql } from "./jqlPresets";
 import { matchesMockJql, parseMockJql } from "./mockJql";
@@ -79,6 +88,15 @@ export class FixtureSource implements JiraSource {
 
   fetchStatuses(siteId: string): Promise<RawStatusDef[]> {
     return settle(() => this.site(siteId).statuses ?? []);
+  }
+
+  /** The issue types the project's fixtures use, each allowed any of the site's statuses (as the Rust mock does). */
+  fetchProjectStatuses(siteId: string, project: string): Promise<RawProjectIssueType[]> {
+    return settle(() => {
+      const site = this.site(siteId);
+      const types = new Set(site.issues.filter((i) => i.key.startsWith(`${project}-`)).flatMap((i) => i.fields.issuetype?.name ?? []));
+      return [...types].sort().map((name) => ({ name, statuses: site.statuses ?? [] }));
+    });
   }
 
   fetchMyself(siteId: string): Promise<RawUser> {

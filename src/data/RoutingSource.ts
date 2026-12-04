@@ -1,7 +1,16 @@
 import type { ConfigStore } from "../config/ConfigStore";
 import { siteKindOf, type ConfigFileStatus, type DominoConfig, type HealthStatus, type OAuthStatus, type SiteKind } from "../config/types";
 import type { JiraSource, SearchResult } from "./JiraSource";
-import type { RawIssue, RawIssueChangeLog, RawLinkType, RawPriority, RawRemoteLink, RawStatusDef, RawUser } from "./jiraTypes";
+import type {
+  RawIssue,
+  RawIssueChangeLog,
+  RawLinkType,
+  RawPriority,
+  RawProjectIssueType,
+  RawRemoteLink,
+  RawStatusDef,
+  RawUser,
+} from "./jiraTypes";
 
 /**
  * Each configured site's kind, kept current by watching the configs a ConfigStore hands out.
@@ -121,6 +130,9 @@ export class RoutingSource implements JiraSource {
   }
   fetchStatuses(siteId: string): Promise<RawStatusDef[]> {
     return this.for(siteId).fetchStatuses(siteId);
+  }
+  fetchProjectStatuses(siteId: string, project: string): Promise<RawProjectIssueType[]> {
+    return this.for(siteId).fetchProjectStatuses(siteId, project);
   }
   fetchMyself(siteId: string): Promise<RawUser> {
     return this.for(siteId).fetchMyself(siteId);

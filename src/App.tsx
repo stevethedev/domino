@@ -1,9 +1,10 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { limitsOf } from "./config/types";
+import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
 import { assigneeAccountsOf } from "./data/narrowQuery";
+import { useServerFilterValues } from "./state/useServerFilterValues";
 import { collapseEpics, summaryUid } from "./graph/collapse";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
@@ -138,6 +139,7 @@ export function App(): ReactElement {
 }
 
 /** About how many tickets a site's search matches (the query editor's live count). */
+const NO_SITES: readonly SiteConfig[] = [];
 const countQuery = (siteId: string, query: string): Promise<number> => jiraSource.countByJql(siteId, query);
 
 function Shell(): ReactElement {
@@ -290,6 +292,15 @@ function Shell(): ReactElement {
         : undefined,
     [overCap, domino.config],
   );
+  // A search cut short counted only its first tickets: the sites list the values the rest may have.
+  const cutShort = useMemo(
+    () =>
+      overCap?.counted === "matches" && overCap.more && overCap.overview && overviewIssues
+        ? { nodes: overviewIssues, data: overCap.overview }
+        : undefined,
+    [overCap, overviewIssues],
+  );
+  const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
   const narrowing = overCap
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);
@@ -828,6 +839,7 @@ function Shell(): ReactElement {
               }
               issues={overviewIssues ?? loadedIssues}
               loadedWithFilters={loadedNarrowed ? { onLoadAll: loadUnnarrowed } : undefined}
+              serverValues={serverValues}
               impliedLinks={impliedLinkCount}
             />
           </SidebarSection>
