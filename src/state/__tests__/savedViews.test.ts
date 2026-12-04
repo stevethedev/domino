@@ -65,6 +65,21 @@ describe("saved views", () => {
     ]);
   });
 
+  it("keeps a narrowed view's account ids, dropping malformed ones", () => {
+    const scope = (narrowAccounts: unknown): unknown => ({
+      ...view("Q"),
+      scope: { mode: "jql", jql: "project = X", narrow: { hiddenAssignees: ["Ada"] }, narrowAccounts },
+    });
+    const scopes = parseSavedViews(
+      JSON.parse(JSON.stringify([scope({ acme: { Ada: ["acc-ada", 7], Bo: "acc-bo" }, gh: "x" }), scope("all")])),
+    )?.map((v) => v.scope);
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenAssignees: ["Ada"] };
+    expect(scopes).toEqual([
+      { mode: "jql", jql: "project = X", narrow, narrowAccounts: { acme: { Ada: ["acc-ada"] } } },
+      { mode: "jql", jql: "project = X", narrow },
+    ]);
+  });
+
   it("drops invalid entries instead of failing the whole list", () => {
     const stored = [
       view("Good"),

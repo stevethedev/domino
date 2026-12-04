@@ -4,7 +4,7 @@ import { FixtureGitHubApi } from "../FixtureGitHubApi";
 import { keyOf } from "../toRaw";
 
 const keys = async (query: string): Promise<(string | null)[]> =>
-  (await new FixtureGitHubApi(mockGitHub).search("gh", query)).map((n) => keyOf(n));
+  (await new FixtureGitHubApi(mockGitHub).search("gh", query)).nodes.map((n) => keyOf(n));
 
 describe("FixtureGitHubApi", () => {
   it.each([

@@ -196,8 +196,10 @@ export function installMockIpc(): Promise<void> {
       case "gh_viewer":
         return wrap(() => github.viewer(gitHubSite(siteId).id));
       case "fetch_by_jql":
-        return wrap(() =>
-          source.fetchByJql(site(siteId).id, str("jql"), typeof args.maxResults === "number" ? args.maxResults : undefined),
+        return wrap(
+          async () =>
+            (await source.fetchByJql(site(siteId).id, str("jql"), typeof args.maxResults === "number" ? args.maxResults : undefined))
+              .issues,
         );
       case "count_by_jql":
         return wrap(() => source.countByJql(site(siteId).id, str("jql")));

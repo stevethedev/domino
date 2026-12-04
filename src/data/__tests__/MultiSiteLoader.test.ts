@@ -150,6 +150,47 @@ describe("MultiSiteLoader", () => {
     expect(res).not.toHaveProperty("about");
   });
 
+  it("counts the matches as over, not the links, when a site has just one more than both limits", async () => {
+    const partner = selected.filter((s) => s.id === "partner"); // 11 tickets
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 10 }).load(
+      { mode: "jql", jql: "" },
+      partner,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 10, more: true });
+  });
+
+  describe("a site whose search stops short of its total, as GitHub's does at 1,000", () => {
+    // Partner answers with 5 of its 11 tickets, saying it matched `total` in all.
+    const shortOf = (total: number): JiraSource => {
+      const inner = new FixtureSource(mockSites, mockLinkTypes);
+      return Object.assign(Object.create(inner) as FixtureSource, {
+        fetchByJql: async (s: string, j: string, m?: number) => {
+          const res = await inner.fetchByJql(s, j, m);
+          return s === "partner" ? { issues: res.issues.slice(0, 5), total } : res;
+        },
+      });
+    };
+
+    it("counts the site by its total, so the query is over the limit", async () => {
+      const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false });
+    });
+
+    it("loads what it returned when the total fits, saying the site's tickets are incomplete", async () => {
+      const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
+      if (res.kind !== "ok") throw new Error("expected ok");
+      expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
+      expect(res.errors).toEqual([{ siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown }]);
+    });
+
+    it("can't narrow it, though its total fits, as the filters would see only what it returned", async () => {
+      const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+      const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
+    });
+  });
+
   it("never searches less than a load can show", async () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     const search = vi.spyOn(inner, "fetchByJql");
@@ -192,6 +233,24 @@ describe("MultiSiteLoader", () => {
     expect(open.length).toBeLessThan(28);
   });
 
+  it("searches a site again without the filters' clauses when it rejects them, and filters what it finds", async () => {
+    // As Jira answers a status or type it doesn't have (another site's, say): the whole search fails.
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const strict = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: (s: string, j: string, m?: number) =>
+        s === "acme" && j.includes("not in")
+          ? Promise.reject(new Error("The value 'Merged' does not exist for the field 'status'."))
+          : inner.fetchByJql(s, j, m),
+    });
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+    const res = await new MultiSiteLoader(strict).load({ mode: "jql", jql: "", narrow }, selected, sites);
+    if (res.kind !== "ok") throw new Error("expected ok");
+    expect(res.errors).toEqual([]);
+    const acme = res.data.find((d) => d.siteId === "acme")?.issues ?? [];
+    expect(acme.length).toBeGreaterThan(0);
+    expect(acme.every((i) => i.fields.status?.statusCategory?.key !== "done")).toBe(true);
+  });
+
   it("can't narrow what a site cut short by a filter its search can't express, so the scope stays over the cap", async () => {
     // An assignee with no known account id isn't written into the search (JQL wants ids), so only Domino can drop it.
     const narrow = { ...NO_ISSUE_FILTERS, hiddenAssignees: ["Nobody Here"] };
@@ -200,7 +259,8 @@ describe("MultiSiteLoader", () => {
       selected,
       sites,
     );
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", more: true });
+    // At least what the search found, as the filters can't say what the rest would show.
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
   });
 
   it("asks each site to leave out what the filters hide, so a search cut short can come back complete", async () => {
