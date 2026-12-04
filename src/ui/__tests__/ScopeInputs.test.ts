@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SiteConfig } from "../../config/types";
 import type { Scope } from "../../data/MultiSiteLoader";
-import { editorKeyAction, editorShift, refocusAfterLoad, ScopeInputs } from "../ScopeInputs";
+import { countText, editorKeyAction, editorShift, refocusAfterLoad, ScopeInputs } from "../ScopeInputs";
 import { markupText } from "./markupText";
 
 const jira = (id: string, baseJql?: string): SiteConfig => ({
@@ -26,7 +26,7 @@ const github = (id: string): SiteConfig => ({
 });
 
 const render = (sites: SiteConfig[], scope: Scope = { mode: "jql", jql: "statusCategory != Done" }): string =>
-  renderToStaticMarkup(createElement(ScopeInputs, { sites, scope, onApply: () => undefined }));
+  renderToStaticMarkup(createElement(ScopeInputs, { sites, scope, onApply: () => undefined, maxTickets: 300 }));
 
 describe("ScopeInputs query editor", () => {
   it("at rest shows the query on one line in a button that opens the editor", () => {
@@ -119,5 +119,13 @@ describe("refocusAfterLoad", () => {
 
   it("leaves focus alone when it was outside the form", () => {
     expect(refocusAfterLoad({ inEditor: false, inForm: false })).toBeNull();
+  });
+});
+
+describe("countText", () => {
+  it("says counting until every site answers, then each site's count or that it can't", () => {
+    expect(countText(undefined, "a")).toBe("counting…");
+    expect(countText({ a: 1240, b: null }, "a")).toBe("about 1,240");
+    expect(countText({ a: 1240, b: null }, "b")).toBe("can't count");
   });
 });

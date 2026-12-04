@@ -77,7 +77,12 @@ function FilterMenu({
   onHidden: (next: string[]) => void;
   display?: (value: string) => string;
 }): ReactElement {
-  const hiddenHere = options.filter(([v]) => hidden.includes(v)).length;
+  // A hidden value no ticket has (a load narrowed by it left them out) stays listed, so it can be shown again.
+  const listed: readonly [string, number][] = [
+    ...options,
+    ...hidden.filter((h) => !options.some(([v]) => v === h)).map((h): [string, number] => [h, 0]),
+  ];
+  const hiddenHere = listed.filter(([v]) => hidden.includes(v)).length;
   // Esc and a click elsewhere close it, as the other menus do, so opening one closes the rest.
   const { ref, onKeyDown } = useDetailsMenu();
   return (
@@ -102,7 +107,7 @@ function FilterMenu({
       </summary>
       <fieldset className="popover">
         <legend className="sr-only">{label} to show</legend>
-        {options.map(([value, count]) => (
+        {listed.map(([value, count]) => (
           <label key={value} className="check">
             <input
               type="checkbox"

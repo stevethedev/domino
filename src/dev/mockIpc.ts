@@ -185,6 +185,8 @@ export function installMockIpc(): Promise<void> {
         return wrap(() =>
           github.search(gitHubSite(siteId).id, str("query"), typeof args.maxResults === "number" ? args.maxResults : undefined),
         );
+      case "gh_count":
+        return wrap(() => github.count(gitHubSite(siteId).id, str("query")));
       case "gh_issues": {
         const keys = Array.isArray(args.keys) ? args.keys.filter((x): x is string => typeof x === "string") : [];
         return wrap(() => github.issues(gitHubSite(siteId).id, keys));
@@ -199,6 +201,8 @@ export function installMockIpc(): Promise<void> {
             (await source.fetchByJql(site(siteId).id, str("jql"), typeof args.maxResults === "number" ? args.maxResults : undefined))
               .issues,
         );
+      case "count_by_jql":
+        return wrap(() => source.countByJql(site(siteId).id, str("jql")));
       case "fetch_epic":
         return wrap(() => source.fetchEpic(site(siteId).id, key, optStr("filter")));
       case "fetch_issue":

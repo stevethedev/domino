@@ -136,6 +136,9 @@ export function App(): ReactElement {
   );
 }
 
+/** About how many tickets a site's search matches (the query editor's live count). */
+const countQuery = (siteId: string, query: string): Promise<number> => jiraSource.countByJql(siteId, query);
+
 function Shell(): ReactElement {
   const domino = useDomino(configStore, jiraSource, ticketCache);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
@@ -621,7 +624,14 @@ function Shell(): ReactElement {
             />
             <SiteSelector sites={config.sites} selected={domino.selected} onChange={domino.setSelected} />
             {/* Remount when a saved view swaps the scope, so the inputs show it. */}
-            <ScopeInputs key={JSON.stringify(domino.scope)} sites={domino.selectedSites} scope={domino.scope} onApply={domino.applyScope} />
+            <ScopeInputs
+              key={JSON.stringify(domino.scope)}
+              sites={domino.selectedSites}
+              scope={domino.scope}
+              onApply={domino.applyScope}
+              countQuery={countQuery}
+              maxTickets={limitsOf(domino.config ?? {}).maxTickets}
+            />
           </>
         )}
         <QuickFind nodes={stale ? NO_NODES : graph.nodes} showSite={domino.loadedSiteCount > 1} onPick={focusIssue} />
@@ -1029,8 +1039,11 @@ function CanvasMessage({
           </>
         ) : narrowing.kind === "incomplete" ? (
           <>
-            A site&apos;s search stopped short of all its matching tickets, so the Display filters can&apos;t narrow this query. Narrow the
-            query itself, or {raise}.
+            A site&apos;s search stopped short of all its matching tickets, so Domino can&apos;t count what the Display filters leave.{" "}
+            <button type="button" className="link-btn" onClick={onLoadNarrowed}>
+              Search again with the filters
+            </button>
+            , narrow the query, or {raise}.
           </>
         ) : load.result.overview ? (
           <>Hide some with the Display filters to load the rest, narrow the query, or {raise}.</>

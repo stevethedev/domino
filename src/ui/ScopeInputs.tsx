@@ -8,6 +8,7 @@ import { saveGitHubQuery, saveQuery } from "../state/useDomino";
 import { isOneOf } from "../lib/guards";
 import { NumberField } from "./NumberField";
 import { useDetailsMenu } from "./useDetailsMenu";
+import { totalOf, useQueryCounts, type QueryCounts } from "../state/useQueryCounts";
 import { announce, cancelAnnouncement } from "./Announcer";
 
 type Mode = Scope["mode"];
@@ -70,6 +71,14 @@ function QueryBox({
   );
 }
 
+/** A site's count beside what it runs: "counting…" until every site has answered. */
+export function countText(counts: QueryCounts | undefined, siteId: string): string {
+  if (!counts) return "counting…";
+  // A site the counts don't cover yet (just selected) has no count either.
+  const n: number | null | undefined = counts[siteId];
+  return typeof n === "number" ? `about ${n.toLocaleString()}` : "can't count";
+}
+
 /** Focus after these inputs load a scope: back on the editor's trigger if the editor loaded it, else on Load. */
 export const refocusAfterLoad = (f: Readonly<{ inEditor: boolean; inForm: boolean }>): "trigger" | "load" | null =>
   f.inEditor ? "trigger" : f.inForm ? "load" : null;
@@ -87,10 +96,16 @@ export function ScopeInputs({
   sites,
   scope,
   onApply,
+  countQuery,
+  maxTickets,
 }: {
   sites: SiteConfig[]; // selected sites
   scope: Scope;
   onApply: (s: Scope) => void;
+  /** About how many tickets a site's search matches: shown in the query editor as you type. */
+  countQuery?: (siteId: string, query: string) => Promise<number>;
+  /** The most tickets Domino shows, to say when a query has more. */
+  maxTickets: number;
 }): ReactElement {
   const [mode, setMode] = useState<Mode>(scope.mode);
   const [jql, setJql] = useState(scope.mode === "jql" ? scope.jql : "");
@@ -107,6 +122,7 @@ export function ScopeInputs({
     [],
   );
   const editor = useDetailsMenu();
+  const [editorOpen, setEditorOpen] = useState(false);
   const runsId = useId();
   const presetsId = useId();
 
@@ -185,10 +201,16 @@ export function ScopeInputs({
   const hasGitHub = sites.some((s) => siteKindOf(s) === "github");
 
   /** What each selected site will actually run: its "Always filter by" AND the query box for its kind. */
-  const effective = sites.map((s) => {
-    const q = siteKindOf(s) === "github" ? combineGitHubQuery(s.baseJql ?? "", github) : combineJql(s.baseJql ?? "", jql.trim());
-    return `${s.label}: ${q || "(nothing to load)"}`;
-  });
+  const runs = sites.map((s) => ({
+    site: s,
+    query: siteKindOf(s) === "github" ? combineGitHubQuery(s.baseJql ?? "", github) : combineJql(s.baseJql ?? "", jql.trim()),
+  }));
+  const counts = useQueryCounts(
+    runs.map((r) => ({ siteId: r.site.id, query: r.query })),
+    countQuery,
+    editorOpen,
+  );
+  const total = counts ? totalOf(counts) : null;
   const summaryText = [hasJira || !hasGitHub ? jql.trim() : "", hasGitHub ? github.trim() : ""].filter(Boolean).join(" · ");
 
   /** Puts back the query that's loaded and closes the editor, focus back on its button. */
@@ -228,6 +250,7 @@ export function ScopeInputs({
           className="query"
           ref={editor.ref}
           onToggle={(e) => {
+            setEditorOpen(e.currentTarget.open);
             if (!e.currentTarget.open) return;
             const panel = e.currentTarget.querySelector<HTMLElement>(".query-editor");
             const bar = e.currentTarget.closest(".topbar");
@@ -277,9 +300,21 @@ export function ScopeInputs({
             )}
             <div id={runsId} className="query-runs">
               <span className="field-label">Combined with each site's filter, this runs:</span>
-              {effective.map((line) => (
-                <code key={line}>{line}</code>
+              {runs.map(({ site, query }) => (
+                <span key={site.id} className="query-run">
+                  <code>
+                    {site.label}: {query || "(nothing to load)"}
+                  </code>
+                  {countQuery && query && <span className="query-count">{countText(counts, site.id)}</span>}
+                </span>
               ))}
+              {countQuery && total !== null && (
+                <p className={total > maxTickets ? "query-total over" : "query-total"} role="status">
+                  {total > maxTickets
+                    ? `About ${total.toLocaleString()} tickets match: more than the ${maxTickets.toLocaleString()} Domino shows. Load it to narrow it with the Display filters, or tighten the query.`
+                    : `About ${total.toLocaleString()} tickets match.`}
+                </p>
+              )}
             </div>
             {hasJira && (
               <>

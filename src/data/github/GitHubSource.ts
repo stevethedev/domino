@@ -77,6 +77,10 @@ export class GitHubSource implements JiraSource {
     return hit;
   }
 
+  countByJql(siteId: string, query: string): Promise<number> {
+    return this.api.count(siteId, query);
+  }
+
   /** With GitHub's total, which runs past the issues when its search stops at 1,000. */
   async fetchByJql(siteId: string, query: string, maxResults?: number): Promise<SearchResult> {
     const request = this.nextRequest();

@@ -61,6 +61,10 @@ export class FixtureGitHubApi implements GitHubApi {
     return this.fixture.issues;
   }
 
+  async count(siteId: string, query: string): Promise<number> {
+    return (await this.search(siteId, query)).nodes.length;
+  }
+
   /** With the total, as GitHub's `issueCount` (and the Rust mock) give it. */
   search(siteId: string, query: string, maxResults?: number): Promise<GhSearchPage> {
     return settle(() => {
