@@ -50,7 +50,7 @@ describe("countValues matches what the filters count", () => {
   async function check(source: JiraSource, siteId: string): Promise<number> {
     const site = getOrThrow(new Map(sites.map((s) => [s.id, s])), siteId);
     const query = site.baseJql ?? "";
-    const nodes = (await source.fetchByJql(siteId, query)).map((i) => issueNode(i, site));
+    const nodes = (await source.fetchByJql(siteId, query)).issues.map((i) => issueNode(i, site));
     const accounts = assigneeAccountsOf(nodes, [...new Set(nodes.flatMap((n) => n.assigneeName ?? []))], sites);
     let exact = 0;
     for (const field of Object.keys(valueOf) as CountField[]) {
@@ -83,7 +83,8 @@ describe("countValues", () => {
       { siteId: "acme", query: "project = CORE" },
       { siteId: "acme", query: "project = WEB" },
     ];
-    const one = async (query: string): Promise<number> => (await source.fetchByJql("acme", `(${query}) AND statusCategory = 3`)).length;
+    const one = async (query: string): Promise<number> =>
+      (await source.fetchByJql("acme", `(${query}) AND statusCategory = 3`)).issues.length;
     const both = await countValues(source, searches, sites, "category", ["done", "unknown"]);
     expect(both).toEqual({ done: (await one("project = CORE")) + (await one("project = WEB")), unknown: null }); // Jira can't count "unknown"
     const failing = await countValues(source, [{ siteId: "partner", query: "project = PAY" }], sites, "status", ["Done"]);

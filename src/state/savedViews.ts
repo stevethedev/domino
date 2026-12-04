@@ -40,7 +40,9 @@ function parseScope(raw: unknown): Scope | undefined {
   if (r.mode === "jql" && str(r.jql)) {
     const query: Scope = str(r.github) && r.github ? { mode: "jql", jql: r.jql, github: r.github } : { mode: "jql", jql: r.jql };
     const narrow = r.narrow === undefined ? NO_ISSUE_FILTERS : parseIssueFilters(r.narrow);
-    return hasIssueFilters(narrow) ? { ...query, narrow } : query;
+    if (!hasIssueFilters(narrow)) return query;
+    const accounts = parseNarrowAccounts(r.narrowAccounts);
+    return Object.keys(accounts).length ? { ...query, narrow, narrowAccounts: accounts } : { ...query, narrow };
   }
   if (r.mode === "epic" && str(r.siteId) && str(r.key)) return { mode: "epic", siteId: r.siteId, key: r.key };
   if (r.mode === "seed" && str(r.siteId) && str(r.key) && typeof r.depth === "number")
@@ -51,6 +53,18 @@ function parseScope(raw: unknown): Scope | undefined {
 const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "unknown"];
 const isCategory = isOneOf(CATEGORIES);
 const strings = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter(str) : []);
+
+/** Per site, the account ids behind each hidden assignee name; anything malformed is dropped. */
+function parseNarrowAccounts(raw: unknown): Record<string, Record<string, string[]>> {
+  return Object.fromEntries(
+    Object.entries(record(raw) ?? {}).flatMap(([siteId, names]) => {
+      const byName = Object.entries(record(names) ?? {})
+        .map(([name, ids]) => [name, strings(ids)] as const)
+        .filter(([, ids]) => ids.length > 0);
+      return byName.length ? [[siteId, Object.fromEntries(byName)]] : [];
+    }),
+  );
+}
 
 /** Views saved before issue filters existed (or with malformed ones) show every issue. */
 function parseIssueFilters(raw: unknown): IssueFilters {

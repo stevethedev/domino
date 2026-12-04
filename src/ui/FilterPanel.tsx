@@ -259,7 +259,7 @@ export function FilterPanel({
   };
   const byCategory = new Map(tally(issues, (n) => n.statusCategory));
   // Only categories something is in (or that are already hidden, so they can be shown again).
-  const serverCategories = new Set(serverValues?.statuses.map((s) => s.category));
+  const serverCategories = new Set(serverValues?.categories);
   const categories = CATEGORIES.filter((c) => byCategory.has(c) || serverCategories.has(c) || f.hiddenCategories.includes(c));
   const shown = issues.filter((n) => passesIssueFilters(n, f)).length;
   // The category pills are always in view, so theirs are counted on the sites straight away.
