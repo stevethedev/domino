@@ -2,7 +2,8 @@ import { siteKindOf, type SiteConfig } from "../config/types";
 import { statusCategoryOf } from "../graph/buildGraph";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import type { JiraSource } from "./JiraSource";
-import type { RawProjectIssueType, RawSiteData } from "./jiraTypes";
+import type { RawProjectIssueType, RawSiteData, RawUser } from "./jiraTypes";
+import type { SiteSearch } from "./MultiSiteLoader";
 
 /**
  * The values a query's tickets could have, from the sites rather than from the tickets searched:
@@ -13,17 +14,52 @@ export type ServerFilterValues = Readonly<{
   types: readonly string[];
   /** With each one's place in its site's order (most severe first): the lowest across sites. */
   priorities: readonly Readonly<{ name: string; rank: number }>[];
+  /** The Jira users who can be assigned tickets in those projects. */
+  assignees: readonly string[];
 }>;
 
 /** The most projects asked about on one site, so a query across a whole site stays a handful of requests. */
 export const MAX_PROJECTS_PER_SITE = 20;
 
+const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
+
 /**
- * What to ask each site about: the Jira projects the tickets are in, most tickets first (capped);
- * a GitHub site is asked once, as its values don't depend on the repository.
+ * The project keys a JQL search names in `project = KEY` or `project in (KEY, ...)`, anywhere in it:
+ * only ever extra projects to ask about, so a negated or OR'd clause costs a request, nothing more.
  */
-export function projectsToAsk(nodes: readonly GraphNode[], sites: readonly SiteConfig[]): Map<string, string[]> {
+export function projectsNamedIn(jql: string): string[] {
+  const keys = new Set<string>();
+  for (const m of jql.matchAll(/\bproject\s*(?:=\s*("?)([\w]+)\1|in\s*\(([^)]*)\))/gi)) {
+    // One key (group 2) or a list (group 3): join leaves out the group that didn't match.
+    for (const raw of [m[2], m[3]].join(",").split(",")) {
+      const key = raw
+        .trim()
+        .replace(/^"(.*)"$/, "$1")
+        .toUpperCase();
+      if (PROJECT_KEY.test(key)) keys.add(key);
+    }
+  }
+  return [...keys];
+}
+
+/**
+ * What to ask each site about: the Jira projects the tickets are in, most tickets first, then the
+ * ones the sites' searches name (capped); a GitHub site is asked once, as its values don't depend
+ * on the repository.
+ */
+export function projectsToAsk(
+  nodes: readonly GraphNode[],
+  sites: readonly SiteConfig[],
+  searches: readonly SiteSearch[] = [],
+): Map<string, string[]> {
   const bySite = new Map<string, Map<string, number>>();
+  for (const { siteId, query } of searches) {
+    const site = sites.find((s) => s.id === siteId);
+    if (!site || siteKindOf(site) !== "jira") continue;
+    const counts = bySite.get(siteId) ?? new Map<string, number>();
+    for (const p of projectsNamedIn(query)) counts.set(p, counts.get(p) ?? 0);
+    bySite.set(siteId, counts);
+  }
   for (const n of nodes) {
     if (n.ghost) continue;
     const site = sites.find((s) => s.id === n.siteId);
@@ -43,8 +79,12 @@ export function projectsToAsk(nodes: readonly GraphNode[], sites: readonly SiteC
   );
 }
 
-/** The types, statuses (in the first category a name is seen under) and priorities in these answers. */
-export function mergeFilterValues(answers: readonly RawProjectIssueType[][], data: readonly RawSiteData[]): ServerFilterValues {
+/** The types, statuses (in the first category a name is seen under), priorities and assignees in these answers. */
+export function mergeFilterValues(
+  answers: readonly RawProjectIssueType[][],
+  data: readonly RawSiteData[],
+  users: readonly RawUser[][] = [],
+): ServerFilterValues {
   const types = new Set<string>();
   const statuses = new Map<string, StatusCategory>();
   for (const type of answers.flat()) {
@@ -63,12 +103,15 @@ export function mergeFilterValues(answers: readonly RawProjectIssueType[][], dat
     statuses: [...statuses].map(([name, category]) => ({ name, category })),
     types: [...types],
     priorities: [...ranks].map(([name, rank]) => ({ name, rank })),
+    assignees: [...new Set(users.flat().flatMap((u) => (typeof u.displayName === "string" && u.displayName ? [u.displayName] : [])))].sort(
+      (a, b) => a.localeCompare(b),
+    ),
   };
 }
 
 /**
- * Asks each site for the issue types and statuses of the tickets' projects, and takes the
- * priorities from the search's own data. A site or project that can't answer is left out: its
+ * Asks each site for the issue types and statuses of the tickets' projects (and each Jira project
+ * who can be assigned its tickets), and takes the priorities from the search's own data. A site or project that can't answer is left out: its
  * values are still offered where the searched tickets have them.
  */
 export async function fetchFilterValues(
@@ -76,10 +119,14 @@ export async function fetchFilterValues(
   nodes: readonly GraphNode[],
   data: readonly RawSiteData[],
   sites: readonly SiteConfig[],
+  searches: readonly SiteSearch[] = [],
 ): Promise<ServerFilterValues> {
-  const asks = [...projectsToAsk(nodes, sites)].flatMap(([siteId, projects]) => projects.map((p) => [siteId, p] as const));
+  const asks = [...projectsToAsk(nodes, sites, searches)].flatMap(([siteId, projects]) => projects.map((p) => [siteId, p] as const));
   const answers = await Promise.all(
     asks.map(([siteId, project]) => source.fetchProjectStatuses(siteId, project).catch((): RawProjectIssueType[] => [])),
   );
-  return mergeFilterValues(answers, data);
+  const users = await Promise.all(
+    asks.flatMap(([siteId, project]) => (project ? [source.fetchAssignableUsers(siteId, project).catch((): RawUser[] => [])] : [])),
+  );
+  return mergeFilterValues(answers, data, users);
 }
