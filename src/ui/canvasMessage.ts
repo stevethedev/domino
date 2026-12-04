@@ -36,8 +36,8 @@ export function narrowingOf(
 ): Narrowing {
   if (!overview) return { kind: "none" };
   if (over.counted === "nodes") return { kind: "links" };
-  if (!hasIssueFilters(filters)) return { kind: "none" };
   if (over.more) return { kind: "incomplete" };
+  if (!hasIssueFilters(filters)) return { kind: "none" };
   const count = overview.filter((n) => passesIssueFilters(n, filters)).length;
   return { kind: count <= maxTickets ? "fits" : "over", count };
 }

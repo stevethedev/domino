@@ -216,7 +216,7 @@ class LoadRun {
    * Searches every site first, so a query over the cap is counted across all of them (up to
    * `maxOverview` each) before any ticket's links are loaded; only a query that fits loads further.
    * `narrow` keeps the tickets the issue filters show, which only works on a complete search: with
-   * a site past `maxOverview`, what it left out can't be filtered, so the scope stays over the cap.
+   * a site cut short, what it left out can't be filtered, so the scope stays over the cap.
    */
   private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
     const searched = await Promise.all(
@@ -236,23 +236,21 @@ class LoadRun {
       }),
     );
     const done = searched.filter((s) => s !== null);
-    // A site that stopped short (GitHub's search returns at most 1,000; Jira's is searched to maxOverview + 1)
-    // counts its total where it says one, else maxOverview and more; one that didn't counts what the filters keep.
-    const kept = done.map(({ siteId, found, total }) => {
-      const short = total === undefined ? found.length > this.maxOverview : total > found.length;
-      const narrowed = this.narrowed(siteId, found, narrow);
-      return {
-        siteId,
-        found: narrowed,
-        returned: found.length,
-        total,
-        short,
-        count: short ? (total ?? this.maxOverview) : narrowed.length,
-      };
-    });
-    const count = kept.reduce((n, s) => n + s.count, 0);
-    // A Jira site past maxOverview (which is at least maxNodes) is over on its own, though its count stops there.
-    const more = kept.some((s) => s.short && s.total === undefined);
+    // A site stopped short when GitHub's search (at most 1,000) returned fewer than its total, or Jira's
+    // had more than maxOverview (which is at least maxNodes, so that site is over on its own).
+    const sized = done.map(({ siteId, found, total }) => ({
+      siteId,
+      total,
+      returned: found.length,
+      short: total === undefined ? found.length > this.maxOverview : total > found.length,
+      found,
+    }));
+    const anyShort = sized.some((s) => s.short);
+    const filtering = narrow !== undefined && hasIssueFilters(narrow);
+    // The filters narrow only a complete search: with a site short, they can't say what the rest would show.
+    const more = sized.some((s) => s.short && s.total === undefined) || (anyShort && filtering);
+    const kept = sized.map((s) => ({ ...s, found: more ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
+    const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more }, await this.overviewOf(done));
     try {
       await Promise.all(

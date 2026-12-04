@@ -62,5 +62,6 @@ describe("narrowingOf", () => {
 
   it("can't count a search a site cut short", () => {
     expect(narrowingOf({ ...matches, more: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    expect(narrowingOf({ ...matches, more: true }, nodes, NO_ISSUE_FILTERS, 2)).toEqual({ kind: "incomplete" });
   });
 });

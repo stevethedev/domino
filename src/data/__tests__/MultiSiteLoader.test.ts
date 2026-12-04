@@ -170,6 +170,12 @@ describe("MultiSiteLoader", () => {
       expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
       expect(res.errors).toEqual([{ siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown }]);
     });
+
+    it("can't narrow it, though its total fits, as the filters would see only what it returned", async () => {
+      const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+      const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
+    });
   });
 
   it("never searches less than a load can show", async () => {
@@ -221,7 +227,8 @@ describe("MultiSiteLoader", () => {
       selected,
       sites,
     );
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", more: true });
+    // At least what the search found, as the filters can't say what the rest would show.
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
   });
 
   it("refuses to load more than the node cap, counting ghosts", async () => {
