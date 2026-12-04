@@ -1,7 +1,7 @@
 //! Serves fixtures/mock/github.json and evaluates a small advanced-search subset (kept in sync with
 //! src/data/github/FixtureGitHubApi.ts).
 
-use super::{check_key, GitHubBackend, GitHubResult};
+use super::{check_key, GitHubBackend, GitHubResult, SearchPage};
 use crate::config::SiteConfig;
 use async_trait::async_trait;
 use serde_json::Value;
@@ -181,12 +181,13 @@ impl GitHubMock {
 
 #[async_trait]
 impl GitHubBackend for GitHubMock {
-    async fn search(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<Vec<Value>> {
+    async fn search_page(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<SearchPage> {
         let viewer = self.viewer_login();
         // As GitHub's advanced search reads it: terms ANDed, with OR, NOT and groups.
         let search = Search::parse(query);
-        let hits = self.nodes(site)?.filter(|n| search.matches(n, viewer));
-        Ok(hits.take(max_results.unwrap_or(usize::MAX)).cloned().collect())
+        let hits: Vec<&Value> = self.nodes(site)?.filter(|n| search.matches(n, viewer)).collect();
+        let total = Some(hits.len() as u64);
+        Ok(SearchPage { nodes: hits.into_iter().take(max_results.unwrap_or(usize::MAX)).cloned().collect(), total })
     }
 
     async fn issues(&self, site: &SiteConfig, keys: &[String]) -> GitHubResult<Vec<Value>> {
@@ -244,6 +245,8 @@ mod tests {
         assert_eq!(keys(&m.search(&gh(), "org:acme is:pr is:open", None).await.unwrap()), ["acme/web#45", "acme/web#47"]);
         assert_eq!(keys(&m.search(&gh(), "assignee:@me", None).await.unwrap()), ["acme/web#31", "acme/web#45", "acme/web#47"]);
         assert_eq!(m.search(&gh(), "org:acme -is:issue", Some(1)).await.unwrap().len(), 1);
+        let page = m.search_page(&gh(), "org:acme", Some(1)).await.unwrap();
+        assert_eq!((page.nodes.len(), page.total), (1, Some(all.len() as u64)), "the total counts past max_results");
         assert!(m.search(&gh(), "org:other", None).await.unwrap().is_empty());
         // As GitHub's advanced search: terms are ANDed, with OR, NOT and groups.
         assert!(m.search(&gh(), "repo:acme/api repo:acme/nope is:open", None).await.unwrap().is_empty());

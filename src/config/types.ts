@@ -25,11 +25,28 @@ export const siteKindOf = (site: Pick<SiteConfig, "kind">): SiteKind => site.kin
 /** Where Jira data comes from: bundled fixtures or live Jira REST v3 (via the Rust core). */
 export type BackendKind = "mock" | "jira";
 
+/** How many tickets a load may bring in (the config file's `limits`; absent while it holds the defaults). */
+export type Limits = Readonly<{
+  /** The most tickets a scope may draw: loaded tickets plus the ones they link to. */
+  maxTickets: number;
+  /** How many tickets a query over `maxTickets` is searched for on each site, to count them. */
+  maxOverviewTickets: number;
+}>;
+
+export const DEFAULT_LIMITS: Limits = { maxTickets: 300, maxOverviewTickets: 2000 };
+/** The range the Rust core clamps `maxTickets` to (config.rs `Limits`). */
+export const MAX_TICKETS_RANGE = { min: 10, max: 2000 } as const;
+/** The most `maxOverviewTickets` can be; the least is `maxTickets`. */
+export const MAX_OVERVIEW_TICKETS = 10_000;
+
 export type DominoConfig = {
   sites: SiteConfig[];
   defaultSiteIds: string[];
   backend: BackendKind;
+  limits?: Limits;
 };
+
+export const limitsOf = (config: Pick<DominoConfig, "limits">): Limits => config.limits ?? DEFAULT_LIMITS;
 
 export type OAuthStatus = { appConfigured: boolean; connected: boolean };
 

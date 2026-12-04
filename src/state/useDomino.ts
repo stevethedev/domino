@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ConfigStore } from "../config/ConfigStore";
-import type { ConfigFileStatus, DominoConfig, HealthStatus, OAuthStatus, SiteConfig } from "../config/types";
+import { limitsOf, type ConfigFileStatus, type DominoConfig, type HealthStatus, type OAuthStatus, type SiteConfig } from "../config/types";
 import { errorMessage } from "../data/errors";
 import type { JiraSource } from "../data/JiraSource";
 import { DEFAULT_PRESET_ID, presetById } from "../data/jqlPresets";
@@ -193,7 +193,6 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
   const [health, setHealth] = useState<Record<string, HealthStatus>>({});
   const [credentialEpoch, setCredentialEpoch] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
-  const loader = useMemo(() => new MultiSiteLoader(source), [source]);
   const prevEnabled = useRef<Set<string> | null>(null);
   const [background, setBackground] = useState<BackgroundRefresh>({
     lastUpdated: null,
@@ -233,6 +232,11 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
   }, [config]);
 
   const selectedSites = useMemo(() => (config ? selectedSitesOf(config.sites, selected) : []), [config, selected]);
+  const { maxTickets, maxOverviewTickets } = limitsOf(config ?? {});
+  const loader = useMemo(
+    () => new MultiSiteLoader(source, { maxNodes: maxTickets, maxOverview: maxOverviewTickets }),
+    [source, maxTickets, maxOverviewTickets],
+  );
 
   // The latest values, read by effects and by refresh() when it runs (possibly from a timer).
   const latest = useRef({ config, selectedSites, scope, load });

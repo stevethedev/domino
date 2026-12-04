@@ -58,7 +58,9 @@ describe("emptyScopedSearches", () => {
     const scope = { mode: "jql", jql: "project = X", github: "repo:change/outreach" } as const;
     expect(emptyScopedSearches(scope, [jira("j")], loaded({ j: 0 }))).toEqual([]);
     expect(emptyScopedSearches({ mode: "epic", siteId: "gh", key: "change/outreach#1" }, [github("gh")], loaded({ gh: 0 }))).toEqual([]);
-    expect(emptyScopedSearches(scope, [github("gh")], { kind: "overCap", count: 301, errors: [] })).toEqual([]);
+    expect(
+      emptyScopedSearches(scope, [github("gh")], { kind: "overCap", counted: "matches", count: 301, more: false, errors: [] }),
+    ).toEqual([]);
   });
 
   it("leaves out a site whose refresh failed: its empty tickets are from before, and its error says why", () => {

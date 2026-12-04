@@ -7,7 +7,7 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
-import type { JiraSource } from "./JiraSource";
+import type { JiraSource, SearchResult } from "./JiraSource";
 import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
 import { exampleKey, isTicketKey } from "./ticketKey";
@@ -20,9 +20,24 @@ export type Scope =
 
 export type SiteError = { siteId: string; message: string };
 
-export type LoadResult = { kind: "ok"; data: RawSiteData[]; errors: SiteError[] } | { kind: "overCap"; count: number; errors: SiteError[] };
+/**
+ * How far over the cap a scope is. `matches`: the query's tickets, counted by searching every site up to
+ * `maxOverview` each (`more` when a site had more than that). `nodes`: the scope's tickets fit, but with
+ * the tickets they link to it went over, and loading stopped there (so there may be more).
+ */
+export type OverCapCount = Readonly<{ counted: "matches" | "nodes"; count: number; more: boolean }>;
 
-export type LoaderOptions = { maxNodes?: number; perSiteConcurrency?: number; keyBatchSize?: number };
+export type LoadResult =
+  { kind: "ok"; data: RawSiteData[]; errors: SiteError[] } | ({ kind: "overCap"; errors: SiteError[] } & OverCapCount);
+
+export type LoaderOptions = {
+  /** The most tickets a load may draw: loaded tickets plus the ones they link to. */
+  maxNodes?: number;
+  /** How many tickets a query over `maxNodes` is searched for on each site, to count them. At least `maxNodes`. */
+  maxOverview?: number;
+  perSiteConcurrency?: number;
+  keyBatchSize?: number;
+};
 
 /** How a site's part of a load ended. */
 export type SiteOutcome = "loaded" | "failed";
@@ -45,8 +60,8 @@ class Aborted extends Error {
 export const isAbortError = (e: unknown): boolean => e instanceof Error && e.name === "AbortError";
 
 class OverCap extends Error {
-  constructor(readonly count: number) {
-    super(`More than ${count} tickets`);
+  constructor(readonly over: OverCapCount) {
+    super(`${over.more ? "More than " : ""}${over.count} tickets`);
   }
 }
 
@@ -68,6 +83,7 @@ type Ref = { siteId: string; key: string };
  */
 export class MultiSiteLoader {
   private readonly maxNodes: number;
+  private readonly maxOverview: number;
   private readonly perSite: number;
   private readonly batch: number;
 
@@ -76,19 +92,20 @@ export class MultiSiteLoader {
     opts: LoaderOptions = {},
   ) {
     this.maxNodes = opts.maxNodes ?? 300;
+    this.maxOverview = Math.max(opts.maxOverview ?? 2000, this.maxNodes);
     this.perSite = opts.perSiteConcurrency ?? 4;
     this.batch = opts.keyBatchSize ?? 50;
   }
 
   async load(scope: Scope, selected: readonly SiteConfig[], allSites: readonly SiteConfig[], opts: LoadOptions = {}): Promise<LoadResult> {
-    const run = new LoadRun(this.source, selected, allSites, this.maxNodes, this.perSite, this.batch, opts);
+    const run = new LoadRun(this.source, selected, allSites, this.maxNodes, this.maxOverview, this.perSite, this.batch, opts);
     try {
       run.throwIfAborted();
       await run.execute(scope);
       run.throwIfAborted();
     } catch (e) {
       run.throwIfAborted();
-      if (e instanceof OverCap) return { kind: "overCap", count: e.count, errors: run.errorList() };
+      if (e instanceof OverCap) return { kind: "overCap", ...e.over, errors: run.errorList() };
       throw e;
     }
     run.finish();
@@ -109,6 +126,7 @@ class LoadRun {
     selected: readonly SiteConfig[],
     private readonly allSites: readonly SiteConfig[],
     private readonly maxNodes: number,
+    private readonly maxOverview: number,
     perSite: number,
     private readonly batch: number,
     private readonly opts: LoadOptions,
@@ -178,23 +196,44 @@ class LoadRun {
 
   // ---- modes ---------------------------------------------------------------
 
+  /**
+   * Searches every site first, so a query over the cap is counted across all of them (up to
+   * `maxOverview` each) before any ticket's links are loaded; only a query that fits loads further.
+   */
   private async jql(jql: string, github: string): Promise<void> {
-    await Promise.all(
-      [...this.states.values()].map(async ({ site }) => {
+    const searched = await Promise.all(
+      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[]; total?: number } | null> => {
         const isGitHub = siteKindOf(site) === "github";
         const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
         if (!q) {
           const kind = isGitHub ? "GitHub search" : "JQL";
           this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
-          return;
+          return null;
         }
+        let result: SearchResult = { issues: [] };
         const ok = await this.guard(site.id, async () => {
-          const found = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxNodes + 1));
-          this.checkCap(found.length);
-          await this.addFull(site.id, found);
+          result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
         });
+        return ok ? { siteId: site.id, found: result.issues, total: result.total } : null;
+      }),
+    );
+    const done = searched.filter((s) => s !== null);
+    // A site that says how many it matched (GitHub) counts that; else what it returned, up to maxOverview.
+    const count = done.reduce((n, s) => n + (s.total ?? Math.min(s.found.length, this.maxOverview)), 0);
+    // A site past maxOverview (which is at least maxNodes) is over on its own, though its count stops at maxOverview.
+    const more = done.some((s) => s.total === undefined && s.found.length > this.maxOverview);
+    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more });
+    await Promise.all(
+      done.map(async ({ siteId, found, total }) => {
+        const ok = await this.guard(siteId, () => this.addFull(siteId, found));
+        // A search that stopped short of its total (GitHub's returns at most 1,000) loads what it returned, and says so.
+        if (ok && total !== undefined && total > found.length && !this.errors.has(siteId))
+          this.errors.set(
+            siteId,
+            `The search returned only ${found.length.toLocaleString()} of the ${total.toLocaleString()} tickets it matched: narrow the query to load them all`,
+          );
         // JQL loads don't expand into other sites, so this site is done.
-        if (ok) this.report(site.id, "loaded");
+        if (ok) this.report(siteId, "loaded");
       }),
     );
   }
@@ -423,9 +462,9 @@ class LoadRun {
     return uids.size;
   }
 
-  private checkCap(extra = 0): void {
-    const count = extra > this.maxNodes ? extra : this.nodeCount();
-    if (count > this.maxNodes) throw new OverCap(count);
+  private checkCap(): void {
+    const count = this.nodeCount();
+    if (count > this.maxNodes) throw new OverCap({ counted: "nodes", count, more: true });
   }
 
   /** Queues a request for the site; once aborted, queued requests never start. */
