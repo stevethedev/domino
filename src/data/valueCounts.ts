@@ -83,6 +83,9 @@ function gitHubClause(field: CountField, value: string): Clause {
   }
 }
 
+/** Runs one site's count of one value: a limit, so a search's counts share one bound. */
+export type CountRunner = (count: () => Promise<number | null>) => Promise<number | null>;
+
 /** One search's counts, every filter's, share this: at most CONCURRENCY requests at a time. */
 export const countLimit = (): LimitFunction => pLimit(CONCURRENCY);
 
@@ -103,7 +106,7 @@ export async function countValues(
   field: CountField,
   values: readonly string[],
   accounts: Readonly<Record<string, AssigneeAccounts>> = {},
-  limit: LimitFunction = countLimit(),
+  run: CountRunner = countLimit(),
 ): Promise<ValueCounts> {
   const counted = values.slice(0, MAX_COUNTED_VALUES);
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
@@ -120,7 +123,7 @@ export async function countValues(
       }
     }),
   );
-  const results = await Promise.all(tasks.map((task) => limit(task)));
+  const results = await Promise.all(tasks.map((task) => run(task)));
   return Object.fromEntries(
     counted.map((value, v) => {
       const perSite = results.slice(v * searches.length, (v + 1) * searches.length);

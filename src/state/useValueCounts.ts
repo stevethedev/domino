@@ -34,14 +34,8 @@ export function useValueCounts(
   useEffect(() => {
     latest.current = { source, sites, accounts };
   });
-  // One limit for all of a search's counts; a new search drops the old one's that haven't started.
+  // One limit for all of a search's counts; a count that starts after a new search is skipped.
   const limit = useMemo(() => countLimit(), [searches]);
-  useEffect(
-    () => (): void => {
-      limit.clearQueue();
-    },
-    [limit],
-  );
   const request = useCallback(
     (field: CountField, values: readonly string[]): void => {
       if (!searches) return;
@@ -50,7 +44,9 @@ export function useValueCounts(
       if (asked.current.fields.has(field)) return;
       asked.current.fields.add(field);
       const { source: src, sites: s, accounts: a } = latest.current;
-      void countValues(src, searches, s, field, values, a, limit).then((result) => {
+      const run = (count: () => Promise<number | null>): Promise<number | null> =>
+        limit(() => (asked.current.for === searches ? count() : Promise.resolve(null)));
+      void countValues(src, searches, s, field, values, a, run).then((result) => {
         if (asked.current.for !== searches) return; // a newer search started over
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
       });
