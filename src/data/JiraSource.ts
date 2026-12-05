@@ -9,10 +9,16 @@ import type {
   RawUser,
 } from "./jiraTypes";
 
+/**
+ * A search's tickets, with how many it matched in all where the site says (GitHub does; Jira's
+ * search doesn't): more than `issues` when the site stopped short (GitHub returns at most 1,000).
+ */
+export type SearchResult = Readonly<{ issues: RawIssue[]; total?: number }>;
+
 /** Raw, Jira-shaped data access for one site at a time (GitHub sites included: see github/GitHubSource.ts). */
 export interface JiraSource {
   /** Pages through results; stops after `maxResults` so over-cap scopes fail fast. On GitHub sites, a GitHub search. */
-  fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<RawIssue[]>;
+  fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<SearchResult>;
   /** About how many tickets `fetchByJql` would find, without fetching them. On GitHub sites, a GitHub search. */
   countByJql(siteId: string, jql: string): Promise<number>;
   /** These tickets, where the site's `filter` allows them; the others are left out. */

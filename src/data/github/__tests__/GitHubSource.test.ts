@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildGraph } from "../../../graph/buildGraph";
 import { data, site } from "../../../graph/__tests__/helpers";
-import type { GitHubApi } from "../GitHubApi";
+import type { GhSearchPage, GitHubApi } from "../GitHubApi";
 import type { GhNode, GhViewer } from "../githubTypes";
 import { GitHubSource } from "../GitHubSource";
 
@@ -9,7 +9,7 @@ import { GitHubSource } from "../GitHubSource";
 function fakeApi(nodes: Map<string, GhNode>): GitHubApi & { calls: number } {
   const api = {
     calls: 0,
-    search: (): Promise<GhNode[]> => Promise.resolve([...nodes.values()]),
+    search: (): Promise<GhSearchPage> => Promise.resolve({ nodes: [...nodes.values()] }),
     count: (): Promise<number> => Promise.resolve(nodes.size),
     issues: (_site: string, keys: readonly string[]): Promise<GhNode[]> => {
       api.calls++;
@@ -174,15 +174,15 @@ describe("GitHubSource", () => {
   it("doesn't let a reply that lands after clear() repopulate the cache", async () => {
     const nodes = new Map([["acme/web#1", ticket("Old account", "See https://acme.atlassian.net/browse/CORE-1")]]);
     const api = fakeApi(nodes);
-    let resolveSearch: (nodes: GhNode[]) => void = () => undefined;
-    api.search = (): Promise<GhNode[]> =>
+    let resolveSearch: (page: GhSearchPage) => void = () => undefined;
+    api.search = (): Promise<GhSearchPage> =>
       new Promise((resolve) => {
         resolveSearch = resolve;
       });
     const source = new GitHubSource(api);
     const pending = source.fetchByJql("gh", "org:acme");
     source.clear(); // a token or host change while the search is in flight
-    resolveSearch([...nodes.values()]);
+    resolveSearch({ nodes: [...nodes.values()] });
     await pending;
     nodes.set("acme/web#1", ticket("New account"));
     expect(await source.fetchRemoteLinks("gh", "acme/web#1")).toEqual([]);

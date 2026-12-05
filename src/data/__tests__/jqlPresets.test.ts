@@ -49,6 +49,37 @@ describe("mock JQL", () => {
     expect(matchesMockJql(web2, blocked)).toBe(true);
   });
 
+  it("doesn't match a ticket without the field to a negated clause, as Jira doesn't", () => {
+    const core1 = defined(
+      mockSites.acme.issues.find((i) => i.key === "CORE-1"),
+      "CORE-1",
+    );
+    const none = { ...core1, fields: { ...core1.fields, priority: undefined } };
+    expect(matchesMockJql(none, parseMockJql("priority != Low"))).toBe(false);
+    expect(matchesMockJql(none, parseMockJql("priority not in (Low)"))).toBe(false);
+    expect(matchesMockJql(none, parseMockJql("priority in (Low)"))).toBe(false);
+  });
+
+  it("tells a ticket without a parent from one with", () => {
+    const parentless = defined(
+      mockSites.acme.issues.find((i) => !i.fields.parent),
+      "a parentless ticket",
+    );
+    expect(matchesMockJql(parentless, parseMockJql("parent is EMPTY"))).toBe(true);
+    expect(matchesMockJql(parentless, parseMockJql("parent is not EMPTY"))).toBe(false);
+    expect(matchesMockJql(parentless, parseMockJql("parent not in (CORE-1)"))).toBe(false);
+  });
+
+  it("binds AND tighter than OR, as JQL does", () => {
+    const core1 = defined(
+      mockSites.acme.issues.find((i) => i.key === "CORE-1"),
+      "CORE-1",
+    );
+    // CORE-1 OR (a key it isn't AND a project it isn't in): CORE-1 matches the first branch alone.
+    expect(matchesMockJql(core1, parseMockJql("key = CORE-1 OR key = CORE-2 AND project = NOPE"))).toBe(true);
+    expect(matchesMockJql(core1, parseMockJql("(key = CORE-1 OR key = CORE-2) AND project = NOPE"))).toBe(false);
+  });
+
   it("rejects what it can't evaluate", () => {
     expect(() => parseMockJql("labels = x")).toThrow();
     expect(() => parseMockJql("assignee is someone")).toThrow();

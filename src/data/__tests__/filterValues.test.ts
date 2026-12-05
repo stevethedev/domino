@@ -3,7 +3,7 @@ import { buildGraph } from "../../graph/buildGraph";
 import type { GraphNode } from "../../graph/types";
 import { FixtureSource } from "../FixtureSource";
 import { fetchFilterValues, MAX_PROJECTS_PER_SITE, mergeFilterValues, projectsToAsk } from "../filterValues";
-import type { RawStatusDef } from "../jiraTypes";
+import type { RawSiteData, RawStatusDef } from "../jiraTypes";
 import { mockConfig, mockLinkTypes, mockSites } from "../mockData";
 
 const sites = mockConfig.sites;
@@ -53,12 +53,34 @@ describe("mergeFilterValues", () => {
         { name: "Open", category: "todo" },
         { name: "Done", category: "done" },
       ],
+      categories: ["todo", "done"],
       types: ["Bug", "Epic"],
       priorities: [
         { name: "High", rank: 0 },
         { name: "Low", rank: 0 },
       ],
     });
+  });
+});
+
+describe("mergeFilterValues, from sites that disagree or answer badly", () => {
+  const site = (priorities: unknown): RawSiteData =>
+    ({ siteId: "a", issues: [], remoteLinks: {}, linkTypes: [], priorities }) as RawSiteData;
+
+  it("keeps every category a status name is under, though it lists the name once", () => {
+    const values = mergeFilterValues(
+      [
+        [{ name: "Task", statuses: [{ id: "1", name: "Ready", statusCategory: { key: "new" } }] }],
+        [{ name: "Task", statuses: [{ id: "2", name: "Ready", statusCategory: { key: "done" } }] }],
+      ],
+      [],
+    );
+    expect(values.statuses).toEqual([{ name: "Ready", category: "todo" }]);
+    expect(values.categories).toEqual(["todo", "done"]);
+  });
+
+  it("skips a priority that isn't one, keeping the rest", () => {
+    expect(mergeFilterValues([], [site([null, { id: "1", name: "High" }])]).priorities).toEqual([{ name: "High", rank: 1 }]);
   });
 });
 
@@ -74,6 +96,6 @@ describe("fetchFilterValues", () => {
     const searchedStatuses = new Set(nodes.map((n) => n.statusName));
     expect(values.statuses.some((s) => !searchedStatuses.has(s.name))).toBe(true);
     expect(values.types.length).toBeGreaterThan(0);
-    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({ statuses: [], types: [], priorities: [] });
+    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({ statuses: [], categories: [], types: [], priorities: [] });
   });
 });

@@ -175,6 +175,12 @@ fn parse_jql(jql: &str) -> JiraResult<Vec<Clause>> {
 }
 
 fn parse_and(body: &str) -> JiraResult<Vec<Clause>> {
+    // OR binds looser than AND, so it splits first: `A OR B AND C` is `A OR (B AND C)`.
+    let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let branches = split_top_level(unwrap_parens(&normalized), b" or ");
+    if branches.len() > 1 {
+        return Ok(vec![Clause::Any(branches.iter().map(|b| parse_and(b)).collect::<JiraResult<Vec<_>>>()?)]);
+    }
     split_top_level_and(body)
         .into_iter()
         .map(|raw| {
@@ -417,6 +423,22 @@ mod tests {
         assert_eq!(keys("assignee is not EMPTY"), ["A-1", "A-2"]);
         assert_eq!(keys("project = A AND (key = A-1 OR key = A-3)"), ["A-1", "A-3"]);
         assert_eq!(keys("assignee = currentUser()").len(), 3, "ignored: the fixtures have no signed-in user");
+    }
+
+    #[test]
+    fn a_negated_clause_does_not_match_a_ticket_without_the_field_as_jira_does_not() {
+        let none = json!({ "key": "CORE-1", "fields": {} });
+        for jql in ["priority != Low", "priority not in (Low)", "priority in (Low)"] {
+            assert!(!matches(&none, &parse_jql(jql).unwrap()), "{jql}");
+        }
+    }
+
+    #[test]
+    fn binds_and_tighter_than_or_as_jql_does() {
+        let core1 = json!({ "key": "CORE-1", "fields": {} });
+        let m = |jql: &str| matches(&core1, &parse_jql(jql).unwrap());
+        assert!(m("key = CORE-1 OR key = CORE-2 AND project = NOPE"));
+        assert!(!m("(key = CORE-1 OR key = CORE-2) AND project = NOPE"));
     }
 
     #[tokio::test]

@@ -1,3 +1,4 @@
+import pLimit, { type LimitFunction } from "p-limit";
 import { siteKindOf, type SiteConfig } from "../config/types";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import { NO_PRIORITY, UNASSIGNED } from "../graph/visible";
@@ -95,18 +96,16 @@ function gitHubClause(field: CountField, value: string): Clause {
   }
 }
 
-/** Runs `tasks` with at most `limit` in flight, in order. */
-async function pooled<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<T[]> {
-  const out: T[] = [];
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < tasks.length) {
-      const i = next++;
-      out[i] = await tasks[i]();
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
-  return out;
+/** Runs one site's count of one value: a limit, so a search's counts share one bound. */
+export type CountRunner = (count: () => Promise<number | null>) => Promise<number | null>;
+
+/** One search's counts, every filter's, share this: at most CONCURRENCY requests at a time. */
+export const countLimit = (): LimitFunction => pLimit(CONCURRENCY);
+
+/** Whether counts on these searches are estimates: Jira's are (approximate-count); GitHub's are exact. */
+export function countsAreEstimates(searches: readonly SiteSearch[], sites: readonly SiteConfig[]): boolean {
+  const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
+  return searches.some((s) => kindOf.get(s.siteId) !== "github");
 }
 
 /**
@@ -122,6 +121,7 @@ export async function countValues(
   values: readonly string[],
   accounts: Readonly<Record<string, AssigneeAccounts>> = {},
   searched: readonly GraphNode[] = [],
+  run: CountRunner = countLimit(),
 ): Promise<ValueCounts> {
   const counted = values.slice(0, MAX_COUNTED_VALUES);
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
@@ -138,7 +138,7 @@ export async function countValues(
       }
     }),
   );
-  const results = await pooled(tasks, CONCURRENCY);
+  const results = await Promise.all(tasks.map((task) => run(task)));
   const siteIds = [...new Set(searches.map((s) => s.siteId))];
   return Object.fromEntries(
     counted.map((value, v): [string, ValueCount] => {
