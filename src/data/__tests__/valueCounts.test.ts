@@ -9,7 +9,7 @@ import { GitHubSource } from "../github/GitHubSource";
 import type { JiraSource } from "../JiraSource";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
 import { assigneeAccountsOf } from "../narrowQuery";
-import { countValues, MAX_COUNTED_VALUES, valueClause, type CountField } from "../valueCounts";
+import { countLimit, countsAreEstimates, countValues, MAX_COUNTED_VALUES, valueClause, type CountField } from "../valueCounts";
 
 const sites = mockConfig.sites;
 
@@ -93,5 +93,42 @@ describe("countValues", () => {
     const many = Array.from({ length: MAX_COUNTED_VALUES + 10 }, (_, i) => `S${i}`);
     expect(Object.keys(await countValues(source, [searches[0]], sites, "status", many))).toHaveLength(MAX_COUNTED_VALUES);
     expect(count).toHaveBeenCalledTimes(MAX_COUNTED_VALUES);
+  });
+
+  it("keeps a search's counts, every filter's together, within one limit of requests at a time", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    let inFlight = 0;
+    let most = 0;
+    const source = Object.assign(Object.create(inner) as FixtureSource, {
+      countByJql: async (s: string, j: string) => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight--;
+        return inner.countByJql(s, j);
+      },
+    });
+    const searches = [{ siteId: "acme", query: "project = CORE" }];
+    const limit = countLimit();
+    await Promise.all([
+      countValues(source, searches, sites, "status", ["To Do", "In Progress", "Done", "Blocked"], {}, limit),
+      countValues(source, searches, sites, "type", ["Bug", "Story", "Task", "Epic"], {}, limit),
+    ]);
+    expect(most).toBe(limit.concurrency);
+  });
+});
+
+describe("countsAreEstimates", () => {
+  it("is true when a Jira site counts, as Jira's counts are approximate; GitHub's are exact", () => {
+    expect(countsAreEstimates([{ siteId: "acme", query: "" }], sites)).toBe(true);
+    expect(countsAreEstimates([{ siteId: "gh", query: "" }], sites)).toBe(false);
+    expect(
+      countsAreEstimates(
+        [
+          { siteId: "gh", query: "" },
+          { siteId: "partner", query: "" },
+        ],
+        sites,
+      ),
+    ).toBe(true);
   });
 });

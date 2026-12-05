@@ -33,6 +33,9 @@ const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "un
 /** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
 type Option = [value: string, count: number | null];
 
+/** Counting a menu's values on the whole query: asked for each time the menu opens. */
+type Counting = Readonly<{ counts: ValueCounts | undefined; estimated: boolean; onOpen: (values: string[]) => void }>;
+
 /** The options, then the values only the sites have (not counted), in the order given. */
 const withValues = (options: readonly Option[], values: readonly string[]): Option[] => {
   const listed = new Set(options.map(([v]) => v));
@@ -99,8 +102,8 @@ function FilterMenu({
   hidden: readonly string[];
   onHidden: (next: string[]) => void;
   display?: (value: string) => string;
-  /** Counting the values on the whole query: asked for when the menu first opens. */
-  counting?: Readonly<{ counts: ValueCounts | undefined; onOpen: (values: string[]) => void }>;
+  /** Counting the values on the whole query: asked for each time the menu opens. */
+  counting?: Counting;
 }): ReactElement {
   const [opened, setOpened] = useState(false);
   // A hidden value no ticket has (a load narrowed by it left them out) stays listed, so it can be shown again.
@@ -108,6 +111,11 @@ function FilterMenu({
   const hiddenHere = listed.filter(([v]) => hidden.includes(v)).length;
   // Esc and a click elsewhere close it, as the other menus do, so opening one closes the rest.
   const { ref, onKeyDown } = useDetailsMenu();
+  // A counter that arrives (a new search) while the menu is open is asked then; it ignores repeats.
+  const onOpen = counting?.onOpen;
+  useEffect(() => {
+    if (onOpen && ref.current?.open) onOpen(listed.map(([v]) => v));
+  });
   return (
     <details
       className="filter-menu"
@@ -121,7 +129,8 @@ function FilterMenu({
         if (!menu.open) return;
         for (const other of document.querySelectorAll<HTMLDetailsElement>("details.filter-menu[open]"))
           if (other !== menu) other.open = false;
-        if (counting && !opened) counting.onOpen(listed.map(([v]) => v));
+        // Every opening asks: the counter counts once per search, so a later search is counted too.
+        counting?.onOpen(listed.map(([v]) => v));
         setOpened(true);
       }}
     >
@@ -134,7 +143,9 @@ function FilterMenu({
         <legend className="sr-only">{label} to show</legend>
         {counting && opened && (
           <p className="muted small filter-menu-note" role="status">
-            {counting.counts ? "Counted on the sites, for the whole query" : "Counting on the sites…"}
+            {counting.counts
+              ? `${counting.estimated ? "Estimated" : "Counted"} on the sites, for the whole query`
+              : "Counting on the sites…"}
           </p>
         )}
         {listed.map(([value, searchedCount]) => {
@@ -268,9 +279,10 @@ export function FilterPanel({
     if (categoryKey) valueCounter?.request("category", categoryKey.split("|"));
   }, [valueCounter, categoryKey]);
   const categoryCounts = valueCounter?.countsOf("category");
-  const counting = (field: CountField): Readonly<{ counts: ValueCounts | undefined; onOpen: (values: string[]) => void }> | undefined =>
+  const counting = (field: CountField): Counting | undefined =>
     valueCounter && {
       counts: valueCounter.countsOf(field),
+      estimated: valueCounter.estimated,
       onOpen: (values) => {
         valueCounter.request(field, values);
       },
