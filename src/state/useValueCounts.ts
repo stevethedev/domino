@@ -3,6 +3,7 @@ import type { SiteConfig } from "../config/types";
 import type { JiraSource } from "../data/JiraSource";
 import type { SiteSearch } from "../data/MultiSiteLoader";
 import type { AssigneeAccounts } from "../data/narrowQuery";
+import type { GraphNode } from "../graph/types";
 import { countLimit, countsAreEstimates, countValues, type CountField, type ValueCounts } from "../data/valueCounts";
 
 export type ValueCounter = Readonly<{
@@ -24,15 +25,17 @@ export function useValueCounts(
   searches: readonly SiteSearch[] | undefined,
   sites: readonly SiteConfig[],
   accounts: Readonly<Record<string, AssigneeAccounts>>,
+  /** The tickets searched: they stand in where a site can't count a value. */
+  searched: readonly GraphNode[],
 ): ValueCounter | undefined {
   const [counts, setCounts] = useState<{ for: typeof searches; byField: Partial<Record<CountField, ValueCounts>> }>({
     for: searches,
     byField: {},
   });
   const asked = useRef<{ for: typeof searches; fields: Set<CountField> }>({ for: searches, fields: new Set() });
-  const latest = useRef({ source, sites, accounts });
+  const latest = useRef({ source, sites, accounts, searched });
   useEffect(() => {
-    latest.current = { source, sites, accounts };
+    latest.current = { source, sites, accounts, searched };
   });
   // One limit for all of a search's counts; a count that starts after a new search is skipped.
   const limit = useMemo(() => countLimit(), [searches]);
@@ -43,10 +46,10 @@ export function useValueCounts(
       if (asked.current.for !== searches) asked.current = { for: searches, fields: new Set() };
       if (asked.current.fields.has(field)) return;
       asked.current.fields.add(field);
-      const { source: src, sites: s, accounts: a } = latest.current;
+      const { source: src, sites: s, accounts: a, searched: seen } = latest.current;
       const run = (count: () => Promise<number | null>): Promise<number | null> =>
         limit(() => (asked.current.for === searches ? count() : Promise.resolve(null)));
-      void countValues(src, searches, s, field, values, a, run).then((result) => {
+      void countValues(src, searches, s, field, values, a, seen, run).then((result) => {
         if (asked.current.for !== searches) return; // a newer search started over
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
       });
