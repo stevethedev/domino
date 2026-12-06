@@ -70,7 +70,7 @@ import { Glance } from "./ui/Glance";
 import { SidebarSection } from "./ui/SidebarSection";
 import { QuickFind } from "./ui/QuickFind";
 import { Freshness, RefreshButton } from "./ui/Refresh";
-import { LoadingMessage, LoadPill, useInert } from "./ui/LoadStatus";
+import { LoadingMessage, LoadPill, useDelayed, useInert } from "./ui/LoadStatus";
 import { ScopeInputs } from "./ui/ScopeInputs";
 import { SavedViewsMenu } from "./ui/SavedViewsMenu";
 import { SiteSelector } from "./ui/SiteSelector";
@@ -328,23 +328,29 @@ function Shell(): ReactElement {
     : ({ kind: "none" } as const);
   const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
   const narrowingLookup = useRef(0);
+  const [lookingUpHidden, setLookingUpHidden] = useState(false);
   // A new query, saved view, site selection or filter makes a pending lookup's scope stale.
   useEffect(() => {
     narrowingLookup.current++;
+    setLookingUpHidden(false);
   }, [domino.scope, domino.selected, filters.issues]);
   const loadNarrowed = (): void => {
-    if (!queryScope) return;
+    if (!queryScope || lookingUpHidden) return;
     const sites = domino.config?.sites ?? [];
     const narrow = filters.issues;
     // The account ids behind the hidden assignees, from every ticket seen and looked up on each Jira
     // site, so the sites can leave their tickets out too.
     const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites, queryScope.narrowAccounts);
     const lookup = ++narrowingLookup.current;
-    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen).then((accounts) => {
-      if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
-      const { narrowAccounts: _old, ...base } = queryScope;
-      domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
-    });
+    setLookingUpHidden(true);
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen)
+      .catch(() => seen)
+      .then((accounts) => {
+        if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
+        setLookingUpHidden(false);
+        const { narrowAccounts: _old, ...base } = queryScope;
+        domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
+      });
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {
@@ -961,6 +967,7 @@ function Shell(): ReactElement {
             }}
             narrowing={narrowing}
             onLoadNarrowed={loadNarrowed}
+            narrowingBusy={lookingUpHidden}
             hiddenByFilters={loadedIssues.length > 0 && !loadedIssues.some((n) => onScreenUids.has(n.uid)) ? loadedIssues.length : 0}
             onClearFilters={() => {
               setFilters({ ...filters, issues: NO_ISSUE_FILTERS });
@@ -1014,6 +1021,35 @@ function Shell(): ReactElement {
   );
 }
 
+/**
+ * A button that loads with the Display filters: while the hidden assignees are looked up first, it
+ * stays in place (and focusable) but does nothing, and says so once that takes a moment.
+ */
+function NarrowButton({
+  className,
+  busy,
+  onClick,
+  children,
+}: {
+  className: string;
+  busy: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}): ReactElement {
+  const slow = useDelayed(busy, 200);
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-disabled={busy || undefined}
+      aria-busy={busy || undefined}
+      onClick={busy ? undefined : onClick}
+    >
+      {slow ? "Looking up hidden assignees…" : children}
+    </button>
+  );
+}
+
 function CanvasMessage({
   domino,
   view,
@@ -1022,6 +1058,7 @@ function CanvasMessage({
   onClearFilters,
   narrowing,
   onLoadNarrowed,
+  narrowingBusy,
 }: {
   domino: ReturnType<typeof useDomino>;
   view: LoadView;
@@ -1032,6 +1069,8 @@ function CanvasMessage({
   /** Over the cap: what the Display filters would leave of the query, and loading just that. */
   narrowing: Narrowing;
   onLoadNarrowed: () => void;
+  /** Looking up the hidden assignees before loading with the filters. */
+  narrowingBusy: boolean;
 }): ReactElement | null {
   const { load, selectedSites, graph } = domino;
   const said = useAnnounced<HTMLDivElement>();
@@ -1073,9 +1112,9 @@ function CanvasMessage({
         {narrowing.kind === "fits" ? (
           <>
             With the Display filters, {narrowing.count.toLocaleString()} match.{" "}
-            <button type="button" className="primary" onClick={onLoadNarrowed}>
+            <NarrowButton className="primary" busy={narrowingBusy} onClick={onLoadNarrowed}>
               Load these {narrowing.count.toLocaleString()}
-            </button>
+            </NarrowButton>
           </>
         ) : narrowing.kind === "over" ? (
           <>
@@ -1084,17 +1123,17 @@ function CanvasMessage({
         ) : narrowing.kind === "links" ? (
           <>
             Hide more with the Display filters and{" "}
-            <button type="button" className="link-btn" onClick={onLoadNarrowed}>
+            <NarrowButton className="link-btn" busy={narrowingBusy} onClick={onLoadNarrowed}>
               load again
-            </button>
+            </NarrowButton>
             , or {raise}.
           </>
         ) : narrowing.kind === "incomplete" ? (
           <>
             A site&apos;s search stopped short of all its matching tickets, so Domino can&apos;t count what the Display filters leave.{" "}
-            <button type="button" className="link-btn" onClick={onLoadNarrowed}>
+            <NarrowButton className="link-btn" busy={narrowingBusy} onClick={onLoadNarrowed}>
               Search again with the filters
-            </button>
+            </NarrowButton>
             , narrow the query, or {raise}.
           </>
         ) : load.result.overview ? (
