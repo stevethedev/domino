@@ -108,10 +108,18 @@ describe("countValues", () => {
     const searched = [searchedNode("partner", "PAY-1", "Priya Raman"), searchedNode("partner", "PAY-2", "Priya Raman")];
     const onAcme = await source.countByJql("acme", '(project = CORE) AND assignee in ("acc-priya-raman")');
     expect(onAcme).toBeGreaterThan(0);
-    // Acme counts Priya by her account id; Partner fails, so its two tickets searched stand in.
-    const accounts = { acme: { "Priya Raman": ["acc-priya-raman"] } };
+    const count = vi.spyOn(source, "countByJql");
+    const askedPartner = (): boolean => count.mock.calls.some(([siteId]) => siteId === "partner");
+    // Acme counts Priya by her account id; Partner's request fails, so its two tickets searched stand in.
+    const accounts = { acme: { "Priya Raman": ["acc-priya-raman"] }, partner: { "Priya Raman": ["acc-priya-partner"] } };
     const counts = await countValues(source, searches, sites, "assignee", ["Priya Raman"], accounts, searched);
+    expect(askedPartner()).toBe(true);
     expect(counts).toEqual({ "Priya Raman": { n: onAcme + 2, exact: false } });
+    // Without her account id on Partner, it can't count her at all: no request, and the same stand-in.
+    count.mockClear();
+    const unmapped = await countValues(source, searches, sites, "assignee", ["Priya Raman"], { acme: accounts.acme }, searched);
+    expect(askedPartner()).toBe(false);
+    expect(unmapped).toEqual({ "Priya Raman": { n: onAcme + 2, exact: false } });
     // Jira can't count "unknown" on any site, and none were searched.
     expect(await countValues(source, [searches[0]], sites, "category", ["unknown"])).toEqual({ unknown: { n: 0, exact: false } });
   });

@@ -50,7 +50,7 @@ const countTitle = (c: ShownCount): string | undefined =>
   c === null
     ? "None of the tickets counted"
     : c.atLeast
-      ? "Only the tickets searched: the sites couldn't count this one, so the whole query may have more"
+      ? "At least this many: a site couldn't count it, so its tickets searched stand in, and the whole query may have more"
       : undefined;
 
 /** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
@@ -168,7 +168,7 @@ function FilterMenu({
           <p className="muted small filter-menu-note" role="status">
             {counting.counts
               ? `${counting.estimated ? "Estimated" : "Counted"} on the sites, for the whole query${
-                  listed.some(([v, n]) => valueCount(counting.counts, v, n)?.atLeast) ? "; those marked + only on the tickets searched" : ""
+                  listed.some(([v, n]) => valueCount(counting.counts, v, n)?.atLeast) ? "; those marked + are at least that many" : ""
                 }`
               : "Counting on the sites…"}
           </p>
