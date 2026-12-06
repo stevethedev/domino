@@ -121,9 +121,10 @@ export function mergeFilterValues(
 }
 
 /**
- * Asks each site for the issue types and statuses of the tickets' projects (and each Jira project
- * who can be assigned its tickets), and takes the priorities from the search's own data. A site or project that can't answer is left out: its
- * values are still offered where the searched tickets have them.
+ * Asks each site for the issue types and statuses of the tickets' projects, and each Jira project
+ * for the users who can be assigned its tickets; takes the priorities from the search's own data.
+ * A site or project that can't answer is left out: its values are still offered where the
+ * searched tickets have them.
  */
 export async function fetchFilterValues(
   source: JiraSource,
