@@ -328,6 +328,10 @@ function Shell(): ReactElement {
     : ({ kind: "none" } as const);
   const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
   const narrowingLookup = useRef(0);
+  // A new query, saved view, site selection or filter makes a pending lookup's scope stale.
+  useEffect(() => {
+    narrowingLookup.current++;
+  }, [domino.scope, domino.selected, filters.issues]);
   const loadNarrowed = (): void => {
     if (!queryScope) return;
     const sites = domino.config?.sites ?? [];
@@ -337,7 +341,7 @@ function Shell(): ReactElement {
     const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites, queryScope.narrowAccounts);
     const lookup = ++narrowingLookup.current;
     void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen).then((accounts) => {
-      if (lookup !== narrowingLookup.current) return; // asked again since
+      if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
       const { narrowAccounts: _old, ...base } = queryScope;
       domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
     });
