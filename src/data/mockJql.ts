@@ -48,10 +48,16 @@ function splitTopLevelOr(s: string): string[] {
   return parts.map((p) => p.trim());
 }
 
-/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
-export function splitTopLevelAnd(input: string): string[] {
+/** The JQL on one line, without the parentheses around all of it. */
+function unwrapped(input: string): string {
   let s = input.replace(/\s+/g, " ").trim();
   while (s.startsWith("(") && closingParen(s, 0) === s.length - 1) s = s.slice(1, -1).trim();
+  return s;
+}
+
+/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
+export function splitTopLevelAnd(input: string): string[] {
+  const s = unwrapped(input);
   const parts: string[] = [];
   let depth = 0;
   let quote = false;
@@ -91,6 +97,9 @@ export function parseMockJql(jql: string): MockClause[] {
 }
 
 function parseAnd(body: string): MockClause[] {
+  // OR binds looser than AND, so it splits first: `A OR B AND C` is `A OR (B AND C)`.
+  const branches = splitTopLevelOr(unwrapped(body));
+  if (branches.length > 1) return [{ field: "any", options: branches.map(parseAnd) }];
   return splitTopLevelAnd(body).map((raw) => {
     const options = splitTopLevelOr(raw);
     return options.length > 1 ? { field: "any", options: options.map(parseAnd) } : parseClause(raw);
@@ -160,10 +169,11 @@ export function matchesMockJql(issue: RawIssue, clauses: readonly MockClause[]):
         actual = (issue.fields.issuelinks ?? []).map((l) => (l.outwardIssue ? l.type.outward : l.type.inward));
         break;
     }
+    const values = actual.filter(Boolean);
     // As in Jira, a field with no value matches `is EMPTY` and nothing else: not even `not in (…)`.
-    if ("empty" in c) return (actual.length === 0) !== c.negate;
-    if (actual.length === 0) return false;
-    const hit = actual.some((a) => c.values.includes(a.toLowerCase()));
+    if ("empty" in c) return (values.length === 0) !== c.negate;
+    if (values.length === 0) return false;
+    const hit = values.some((a) => c.values.includes(a.toLowerCase()));
     return c.negate ? !hit : hit;
   });
 }

@@ -10,7 +10,10 @@ import type { SiteSearch } from "./MultiSiteLoader";
  * when a search was cut short, the filters can still offer what it didn't reach.
  */
 export type ServerFilterValues = Readonly<{
+  /** Each status name once, in the first category it's seen under. */
   statuses: readonly Readonly<{ name: string; category: StatusCategory }>[];
+  /** Every category the sites put a status in: a name can be in different ones on different sites. */
+  categories: readonly StatusCategory[];
   types: readonly string[];
   /** With each one's place in its site's order (most severe first): the lowest across sites. */
   priorities: readonly Readonly<{ name: string; rank: number }>[];
@@ -79,7 +82,10 @@ export function projectsToAsk(
   );
 }
 
-/** The types, statuses (in the first category a name is seen under), priorities and assignees in these answers. */
+/** The name of a priority as it arrived (unvalidated JSON), or "" for one without. */
+const priorityName = (p: unknown): string => (p && typeof p === "object" && "name" in p && typeof p.name === "string" ? p.name.trim() : "");
+
+/** The types, statuses (in the first category a name is seen under), categories, priorities and assignees in these answers. */
 export function mergeFilterValues(
   answers: readonly RawProjectIssueType[][],
   data: readonly RawSiteData[],
@@ -87,20 +93,25 @@ export function mergeFilterValues(
 ): ServerFilterValues {
   const types = new Set<string>();
   const statuses = new Map<string, StatusCategory>();
+  const categories = new Set<StatusCategory>();
   for (const type of answers.flat()) {
     if (typeof type.name === "string" && type.name) types.add(type.name);
     for (const s of Array.isArray(type.statuses) ? type.statuses : []) {
-      if (typeof s.name === "string" && s.name && !statuses.has(s.name)) statuses.set(s.name, statusCategoryOf(s));
+      if (typeof s.name !== "string" || !s.name) continue;
+      const category = statusCategoryOf(s);
+      categories.add(category);
+      if (!statuses.has(s.name)) statuses.set(s.name, category);
     }
   }
   const ranks = new Map<string, number>();
   for (const d of data)
-    (d.priorities ?? []).forEach((p, rank) => {
-      const name = typeof p.name === "string" ? p.name.trim() : "";
+    (d.priorities ?? []).forEach((p: unknown, rank) => {
+      const name = priorityName(p);
       if (name) ranks.set(name, Math.min(rank, ranks.get(name) ?? Infinity));
     });
   return {
     statuses: [...statuses].map(([name, category]) => ({ name, category })),
+    categories: [...categories],
     types: [...types],
     priorities: [...ranks].map(([name, rank]) => ({ name, rank })),
     assignees: [...new Set(users.flat().flatMap((u) => (typeof u.displayName === "string" && u.displayName ? [u.displayName] : [])))].sort(

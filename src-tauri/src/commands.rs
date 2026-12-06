@@ -286,9 +286,9 @@ pub(crate) async fn gh_search(
     site_id: String,
     query: String,
     max_results: Option<usize>,
-) -> Result<Vec<Value>, String> {
+) -> Result<crate::github::SearchPage, String> {
     let site = state.github_site(&site_id)?;
-    state.github().search(&site, &query, max_results).await
+    state.github().search_page(&site, &query, max_results).await
 }
 
 #[tauri::command]

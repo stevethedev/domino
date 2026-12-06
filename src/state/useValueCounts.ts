@@ -4,13 +4,15 @@ import type { JiraSource } from "../data/JiraSource";
 import type { SiteSearch } from "../data/MultiSiteLoader";
 import type { AssigneeAccounts } from "../data/narrowQuery";
 import type { GraphNode } from "../graph/types";
-import { countValues, type CountField, type ValueCounts } from "../data/valueCounts";
+import { countLimit, countsAreEstimates, countValues, type CountField, type ValueCounts } from "../data/valueCounts";
 
 export type ValueCounter = Readonly<{
   /** A filter's counts once in; undefined until asked for, and while counting. */
   countsOf: (field: CountField) => ValueCounts | undefined;
   /** Counts the filter's values on the sites, once per search (later asks are ignored). */
   request: (field: CountField, values: readonly string[]) => void;
+  /** Whether the counts are the sites' estimates (Jira's are) rather than exact. */
+  estimated: boolean;
 }>;
 
 /**
@@ -35,22 +37,29 @@ export function useValueCounts(
   useEffect(() => {
     latest.current = { source, sites, accounts, searched };
   });
-  useEffect(() => {
-    asked.current = { for: searches, fields: new Set() };
-  }, [searches]);
+  // One limit for all of a search's counts; a count that starts after a new search is skipped.
+  const limit = useMemo(() => countLimit(), [searches]);
   const request = useCallback(
     (field: CountField, values: readonly string[]): void => {
       if (!searches) return;
-      if (asked.current.for !== searches || asked.current.fields.has(field)) return;
+      // A new search starts over here, not in an effect: a menu's effect can ask before this hook's runs.
+      if (asked.current.for !== searches) asked.current = { for: searches, fields: new Set() };
+      if (asked.current.fields.has(field)) return;
       asked.current.fields.add(field);
       const { source: src, sites: s, accounts: a, searched: seen } = latest.current;
-      void countValues(src, searches, s, field, values, a, seen).then((result) => {
+      const run = (count: () => Promise<number | null>): Promise<number | null> =>
+        limit(() => (asked.current.for === searches ? count() : Promise.resolve(null)));
+      void countValues(src, searches, s, field, values, a, seen, run).then((result) => {
         if (asked.current.for !== searches) return; // a newer search started over
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
       });
     },
-    [searches],
+    [searches, limit],
   );
+  const estimated = useMemo(() => (searches ? countsAreEstimates(searches, sites) : false), [searches, sites]);
   const byField = counts.for === searches ? counts.byField : undefined;
-  return useMemo(() => (searches ? { countsOf: (field) => byField?.[field], request } : undefined), [searches, byField, request]);
+  return useMemo(
+    () => (searches ? { countsOf: (field) => byField?.[field], request, estimated } : undefined),
+    [searches, byField, request, estimated],
+  );
 }
