@@ -27,17 +27,17 @@ export const MAX_PROJECTS_PER_SITE = 20;
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
 
 /**
- * The project keys a JQL search names in `project = KEY` or `project in (KEY, ...)`, anywhere in it:
+ * The project keys a JQL search names in `project = KEY` or `project in (KEY, ...)` (bare, or in either quotes), anywhere in it:
  * only ever extra projects to ask about, so a negated or OR'd clause costs a request, nothing more.
  */
 export function projectsNamedIn(jql: string): string[] {
   const keys = new Set<string>();
-  for (const m of jql.matchAll(/\bproject\s*(?:=\s*("?)([\w]+)\1|in\s*\(([^)]*)\))/gi)) {
+  for (const m of jql.matchAll(/\bproject\s*(?:=\s*(["']?)([\w]+)\1|in\s*\(([^)]*)\))/gi)) {
     // One key (group 2) or a list (group 3): join leaves out the group that didn't match.
     for (const raw of [m[2], m[3]].join(",").split(",")) {
       const key = raw
         .trim()
-        .replace(/^"(.*)"$/, "$1")
+        .replace(/^(["'])(.*)\1$/, "$2")
         .toUpperCase();
       if (PROJECT_KEY.test(key)) keys.add(key);
     }

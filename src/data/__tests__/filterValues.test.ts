@@ -130,6 +130,10 @@ describe("projectsNamedIn", () => {
     expect(projectsNamedIn('project = "CORE" AND Project IN (web, "PAY_2") OR project=ops')).toEqual(["CORE", "WEB", "PAY_2", "OPS"]);
   });
 
+  it("reads single-quoted keys too, as JQL allows", () => {
+    expect(projectsNamedIn("project = 'WEB' AND project in ('CORE', 'PAY')")).toEqual(["WEB", "CORE", "PAY"]);
+  });
+
   it("skips what isn't a key, and other fields that end in project", () => {
     expect(projectsNamedIn('project in ("My Project", 12) AND parentProject = CORE AND project not in (X)')).toEqual([]);
   });
