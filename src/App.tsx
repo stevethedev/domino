@@ -3,6 +3,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
+import { hiddenAssigneeAccounts } from "./data/assigneeLookup";
 import { assigneeAccountsOf } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
@@ -326,17 +327,24 @@ function Shell(): ReactElement {
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);
   const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
+  const narrowingLookup = useRef(0);
+  // A new query, saved view, site selection or filter makes a pending lookup's scope stale.
+  useEffect(() => {
+    narrowingLookup.current++;
+  }, [domino.scope, domino.selected, filters.issues]);
   const loadNarrowed = (): void => {
     if (!queryScope) return;
-    // The account ids behind the hidden assignees, from every ticket seen, so Jira can leave them out too.
-    const accounts = assigneeAccountsOf(
-      [...(overviewIssues ?? []), ...loadedIssues],
-      filters.issues.hiddenAssignees,
-      domino.config?.sites ?? [],
-      queryScope.narrowAccounts,
-    );
-    const { narrowAccounts: _old, ...base } = queryScope;
-    domino.applyScope({ ...base, narrow: filters.issues, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
+    const sites = domino.config?.sites ?? [];
+    const narrow = filters.issues;
+    // The account ids behind the hidden assignees, from every ticket seen and looked up on each Jira
+    // site, so the sites can leave their tickets out too.
+    const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites, queryScope.narrowAccounts);
+    const lookup = ++narrowingLookup.current;
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen).then((accounts) => {
+      if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
+      const { narrowAccounts: _old, ...base } = queryScope;
+      domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
+    });
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {
