@@ -42,8 +42,9 @@ export const scopeKeyOf = (sites: readonly SiteConfig[], scope: Scope): string =
  * Everything a load's result depends on: the scope, where the data comes from, and each selected
  * site's address, account and filter. Every configured site's address and filter count too: links
  * are matched to sites by URL, and on an address several sites share, by whose filter covers the
- * ticket (src/data/siteScope.ts). So do the limits: a scope too big for one may fit another. Labels, colours and default selections don't count: changing them
- * redraws the graph without loading it again.
+ * ticket (src/data/siteScope.ts). So do the limits: a scope too big for one may fit another.
+ * Labels, colours and default selections don't count: changing them redraws the graph without
+ * loading it again.
  */
 export function loadKeyOf(config: DominoConfig, selected: readonly SiteConfig[], scope: Scope): string {
   return JSON.stringify({

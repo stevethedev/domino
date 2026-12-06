@@ -66,5 +66,7 @@ describe("narrowingOf", () => {
 
   it("can't count a search a site cut short", () => {
     expect(narrowingOf({ ...matches, more: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    // Without filters, the canvas offers them: they narrow the search itself, so it may then end.
+    expect(narrowingOf({ ...matches, more: true }, nodes, NO_ISSUE_FILTERS, 2)).toEqual({ kind: "none" });
   });
 });

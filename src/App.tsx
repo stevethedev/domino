@@ -1087,8 +1087,7 @@ function CanvasMessage({
           </>
         ) : narrowing.kind === "incomplete" ? (
           <>
-            A site has more than {limits.maxOverviewTickets.toLocaleString()} matching tickets, so Domino can&apos;t count what the Display
-            filters leave.{" "}
+            A site&apos;s search stopped short of all its matching tickets, so Domino can&apos;t count what the Display filters leave.{" "}
             <button type="button" className="link-btn" onClick={onLoadNarrowed}>
               Search again with the filters
             </button>
