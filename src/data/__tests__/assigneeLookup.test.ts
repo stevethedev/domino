@@ -36,8 +36,8 @@ describe("hiddenAssigneeAccounts", () => {
     const jql = narrowJql(filters(hidden), accounts.partner);
     const all = await source.fetchByJql("partner", "project in (PAY, CORE)");
     const narrowed = await source.fetchByJql("partner", `(project in (PAY, CORE)) AND ${jql}`);
-    expect(narrowed.map((i) => i.key).sort()).toEqual(
-      all
+    expect(narrowed.issues.map((i) => i.key).sort()).toEqual(
+      all.issues
         .filter((i) => i.fields.assignee?.displayName !== "Noor Haddad")
         .map((i) => i.key)
         .sort(),

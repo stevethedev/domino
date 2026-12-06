@@ -440,6 +440,8 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
       if (sites.length > 0 && scopeKeyOf(nextSites, next) === scopeKeyOf(sites, cur)) {
         // Same tickets, but keep what the key leaves out (a GitHub search while only Jira is selected).
         setScope(next);
+        // What the key leaves out (narrowAccounts) still changes the load: refresh() reads it before the render.
+        latest.current = { ...latest.current, scope: next };
         if (current.status === "done") void refresh();
         else reload();
         return;

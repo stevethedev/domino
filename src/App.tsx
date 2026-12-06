@@ -329,6 +329,11 @@ function Shell(): ReactElement {
   const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
   const narrowingLookup = useRef(0);
   const [lookingUpHidden, setLookingUpHidden] = useState(false);
+  // A new query, saved view, site selection or filter makes a pending lookup's scope stale.
+  useEffect(() => {
+    narrowingLookup.current++;
+    setLookingUpHidden(false);
+  }, [domino.scope, domino.selected, filters.issues]);
   const loadNarrowed = (): void => {
     if (!queryScope || lookingUpHidden) return;
     const sites = domino.config?.sites ?? [];
@@ -341,7 +346,7 @@ function Shell(): ReactElement {
     void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen)
       .catch(() => seen)
       .then((accounts) => {
-        if (lookup !== narrowingLookup.current) return; // asked again since
+        if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
         setLookingUpHidden(false);
         const { narrowAccounts: _old, ...base } = queryScope;
         domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
@@ -1125,8 +1130,7 @@ function CanvasMessage({
           </>
         ) : narrowing.kind === "incomplete" ? (
           <>
-            A site has more than {limits.maxOverviewTickets.toLocaleString()} matching tickets, so Domino can&apos;t count what the Display
-            filters leave.{" "}
+            A site&apos;s search stopped short of all its matching tickets, so Domino can&apos;t count what the Display filters leave.{" "}
             <NarrowButton className="link-btn" busy={narrowingBusy} onClick={onLoadNarrowed}>
               Search again with the filters
             </NarrowButton>
