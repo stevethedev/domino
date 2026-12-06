@@ -321,7 +321,15 @@ impl JiraBackend for HttpBackend {
         let q: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
         let path = format!("/rest/api/3/user/search?query={q}&maxResults={}", crate::jira::USER_SEARCH_MAX);
         let v = self.send(site, Method::GET, &path, None).await?;
-        Ok(v.as_array().cloned().unwrap_or_default())
+        let users = v.as_array().cloned().unwrap_or_default();
+        // Jira answers with nobody, not an error, when the account may not browse users: tell the two apart.
+        if users.is_empty() {
+            let perms = self.send(site, Method::GET, "/rest/api/3/mypermissions?permissions=USER_PICKER", None).await?;
+            if perms.pointer("/permissions/USER_PICKER/havePermission").and_then(Value::as_bool) != Some(true) {
+                return Err(format!("{} can't list users: the account needs Jira's \"Browse users and groups\" permission", site.label));
+            }
+        }
+        Ok(users)
     }
 
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>> {
@@ -613,6 +621,32 @@ mod tests {
             .await;
         assert_eq!(Value::Array(f.backend.find_users(&acme(&f), "Ada & Co").await.unwrap()), users);
         f.backend.find_users(&acme(&f), "  ").await.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn find_users_says_it_cant_when_an_empty_answer_is_for_want_of_permission() {
+        let f = fixture().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/user/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&f.server)
+            .await;
+        let permission = |have: bool| json!({ "permissions": { "USER_PICKER": { "havePermission": have } } });
+        let guard = Mock::given(method("GET"))
+            .and(path("/rest/api/3/mypermissions"))
+            .and(query_param("permissions", "USER_PICKER"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(permission(false)))
+            .mount_as_scoped(&f.server)
+            .await;
+        let err = f.backend.find_users(&acme(&f), "Ada").await.unwrap_err();
+        assert!(err.contains("Browse users and groups"), "{err}");
+        drop(guard);
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/mypermissions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(permission(true)))
+            .mount(&f.server)
+            .await;
+        assert!(f.backend.find_users(&acme(&f), "Ada").await.unwrap().is_empty(), "with the permission, nobody has the name");
     }
 
     #[tokio::test]

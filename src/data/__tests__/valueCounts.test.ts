@@ -179,8 +179,11 @@ describe("lookUpAssignees", () => {
   it("finds each name's account ids on every Jira site, and none where nobody has it", async () => {
     const found = await lookUpAssignees(fixtures(), sites, ["acme", "partner", "gh"], ["Noor Haddad", "Priya Raman", UNASSIGNED]);
     expect(found).toEqual({
-      acme: { "Noor Haddad": [], "Priya Raman": ["acc-priya-raman"] },
-      partner: { "Noor Haddad": ["acc-noor-haddad"], "Priya Raman": [] },
+      accounts: {
+        acme: { "Noor Haddad": [], "Priya Raman": ["acc-priya-raman"] },
+        partner: { "Noor Haddad": ["acc-noor-haddad"], "Priya Raman": [] },
+      },
+      unsettled: {},
     });
   });
 
@@ -194,8 +197,24 @@ describe("lookUpAssignees", () => {
     );
     const seen = { acme: { Bo: ["b1"] }, partner: { Bo: ["p1"] } };
     expect(await lookUpAssignees(source, sites, ["acme", "partner"], ["Bo", "Ann"], seen)).toEqual({
-      acme: { Bo: ["b1", "b2"] }, // Ann: the answer was cut short without her
-      partner: { Bo: ["p1"] }, // the lookup failed
+      accounts: {
+        acme: { Bo: ["b1", "b2"] }, // Ann: the answer was cut short without her
+        partner: { Bo: ["p1"] }, // the lookup failed
+      },
+      unsettled: { acme: ["Ann"], partner: ["Bo", "Ann"] },
+    });
+  });
+
+  it("can't settle a name from a full page, though it has the name: another account with it may be past the page", async () => {
+    const source = fixtures();
+    const page = [
+      { accountId: "b1", displayName: "Bo" },
+      ...Array.from({ length: USER_SEARCH_MAX - 1 }, (_, i) => ({ accountId: `x${i}`, displayName: `Bo ${i}` })),
+    ];
+    vi.spyOn(source, "findUsers").mockResolvedValue(page);
+    expect(await lookUpAssignees(source, sites, ["acme"], ["Bo"])).toEqual({
+      accounts: { acme: { Bo: ["b1"] } },
+      unsettled: { acme: ["Bo"] },
     });
   });
 });
@@ -213,5 +232,17 @@ describe("countValues on assignees", () => {
     const onAcme = await source.countByJql("acme", '(project in (CORE, WEB)) AND assignee in ("acc-priya-raman")');
     expect(onPartner * onAcme).toBeGreaterThan(0);
     expect(counts).toEqual({ "Noor Haddad": { n: onPartner, exact: true }, "Priya Raman": { n: onAcme, exact: true } });
+  });
+
+  it("says a count is at least, not exact, where a site's lookup couldn't settle the name", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    const page = [
+      { accountId: "acc-priya-raman", displayName: "Priya Raman" },
+      ...Array.from({ length: USER_SEARCH_MAX - 1 }, (_, i) => ({ accountId: `x${i}`, displayName: `Priya ${i}` })),
+    ];
+    vi.spyOn(source, "findUsers").mockResolvedValue(page);
+    const searches = [{ siteId: "acme", query: "project in (CORE, WEB)" }];
+    const onAcme = await source.countByJql("acme", '(project in (CORE, WEB)) AND assignee in ("acc-priya-raman")');
+    expect(await countValues(source, searches, sites, "assignee", ["Priya Raman"])).toEqual({ "Priya Raman": { n: onAcme, exact: false } });
   });
 });
