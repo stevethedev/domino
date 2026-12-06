@@ -53,7 +53,6 @@ export function LimitsSection({
     onSave({ ...config, limits: parsed.limits }).then(
       (next) => {
         setDraft(draftOf(limitsOf(next))); // as the core stored them
-
         setStatus({ kind: "saved" });
       },
       (err: unknown) => {

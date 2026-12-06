@@ -10,7 +10,16 @@ import type { JiraSource } from "../JiraSource";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
 import { assigneeAccountsOf } from "../narrowQuery";
 import { USER_SEARCH_MAX } from "../JiraSource";
-import { countValues, FIELD_VALUE, lookUpAssignees, MAX_COUNTED_VALUES, valueClause, type CountField } from "../valueCounts";
+import {
+  countLimit,
+  countsAreEstimates,
+  countValues,
+  FIELD_VALUE,
+  lookUpAssignees,
+  MAX_COUNTED_VALUES,
+  valueClause,
+  type CountField,
+} from "../valueCounts";
 
 const sites = mockConfig.sites;
 
@@ -44,7 +53,7 @@ describe("countValues matches what the filters count", () => {
   async function check(source: JiraSource, siteId: string): Promise<number> {
     const site = getOrThrow(new Map(sites.map((s) => [s.id, s])), siteId);
     const query = site.baseJql ?? "";
-    const nodes = (await source.fetchByJql(siteId, query)).map((i) => issueNode(i, site));
+    const nodes = (await source.fetchByJql(siteId, query)).issues.map((i) => issueNode(i, site));
     const accounts = assigneeAccountsOf(nodes, [...new Set(nodes.flatMap((n) => n.assigneeName ?? []))], sites);
     let exact = 0;
     for (const field of Object.keys(FIELD_VALUE) as CountField[]) {
@@ -91,7 +100,8 @@ describe("countValues", () => {
       { siteId: "acme", query: "project = CORE" },
       { siteId: "acme", query: "project = WEB" },
     ];
-    const one = async (query: string): Promise<number> => (await source.fetchByJql("acme", `(${query}) AND statusCategory = 3`)).length;
+    const one = async (query: string): Promise<number> =>
+      (await source.fetchByJql("acme", `(${query}) AND statusCategory = 3`)).issues.length;
     const both = await countValues(source, searches, sites, "category", ["done"]);
     expect(both).toEqual({ done: { n: (await one("project = CORE")) + (await one("project = WEB")), exact: true } });
     count.mockClear();
@@ -109,12 +119,57 @@ describe("countValues", () => {
     const searched = [searchedNode("partner", "PAY-1", "Priya Raman"), searchedNode("partner", "PAY-2", "Priya Raman")];
     const onAcme = await source.countByJql("acme", '(project = CORE) AND assignee in ("acc-priya-raman")');
     expect(onAcme).toBeGreaterThan(0);
-    // Acme counts Priya by her account id; Partner fails, so its two tickets searched stand in.
-    const accounts = { acme: { "Priya Raman": ["acc-priya-raman"] } };
+    const count = vi.spyOn(source, "countByJql");
+    const askedPartner = (): boolean => count.mock.calls.some(([siteId]) => siteId === "partner");
+    // Acme counts Priya by her account id; Partner's request fails, so its two tickets searched stand in.
+    const accounts = { acme: { "Priya Raman": ["acc-priya-raman"] }, partner: { "Priya Raman": ["acc-priya-partner"] } };
     const counts = await countValues(source, searches, sites, "assignee", ["Priya Raman"], accounts, searched);
+    expect(askedPartner()).toBe(true);
     expect(counts).toEqual({ "Priya Raman": { n: onAcme + 2, exact: false } });
+    // Without her account id on Partner, it can't count her at all: no request, and the same stand-in.
+    count.mockClear();
+    const unmapped = await countValues(source, searches, sites, "assignee", ["Priya Raman"], { acme: accounts.acme }, searched);
+    expect(askedPartner()).toBe(false);
+    expect(unmapped).toEqual({ "Priya Raman": { n: onAcme + 2, exact: false } });
     // Jira can't count "unknown" on any site, and none were searched.
     expect(await countValues(source, [searches[0]], sites, "category", ["unknown"])).toEqual({ unknown: { n: 0, exact: false } });
+  });
+
+  it("keeps a search's counts, every filter's together, within one limit of requests at a time", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    let inFlight = 0;
+    let most = 0;
+    const source = Object.assign(Object.create(inner) as FixtureSource, {
+      countByJql: async (s: string, j: string) => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight--;
+        return inner.countByJql(s, j);
+      },
+    });
+    const searches = [{ siteId: "acme", query: "project = CORE" }];
+    const limit = countLimit();
+    await Promise.all([
+      countValues(source, searches, sites, "status", ["To Do", "In Progress", "Done", "Blocked"], {}, [], limit),
+      countValues(source, searches, sites, "type", ["Bug", "Story", "Task", "Epic"], {}, [], limit),
+    ]);
+    expect(most).toBe(limit.concurrency);
+  });
+});
+
+describe("countsAreEstimates", () => {
+  it("is true when a Jira site counts, as Jira's counts are approximate; GitHub's are exact", () => {
+    expect(countsAreEstimates([{ siteId: "acme", query: "" }], sites)).toBe(true);
+    expect(countsAreEstimates([{ siteId: "gh", query: "" }], sites)).toBe(false);
+    expect(
+      countsAreEstimates(
+        [
+          { siteId: "gh", query: "" },
+          { siteId: "partner", query: "" },
+        ],
+        sites,
+      ),
+    ).toBe(true);
   });
 });
 

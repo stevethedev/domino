@@ -4,6 +4,7 @@ import type { SiteConfig } from "../../config/types";
 import { buildGraph } from "../../graph/buildGraph";
 import { FixtureSource } from "../FixtureSource";
 import { FixtureGitHubApi } from "../github/FixtureGitHubApi";
+import type { GhSearchPage } from "../github/GitHubApi";
 import type { GhNode } from "../github/githubTypes";
 import { GitHubSource } from "../github/GitHubSource";
 import { keyOf } from "../github/toRaw";
@@ -223,10 +224,10 @@ describe("loading Jira and GitHub sites together", () => {
   it("keeps the tickets a grouped GitHub search returns, from every repo it names", async () => {
     const api = new FixtureGitHubApi(mockGitHub);
     // As GitHub answers it (the fixture's search subset can't read groups).
-    api.search = (): Promise<GhNode[]> =>
-      Promise.resolve(
-        mockGitHub.issues.filter((n) => ["acme/web", "acme/api"].includes((n.repository?.nameWithOwner ?? "").toLowerCase())),
-      );
+    api.search = (): Promise<GhSearchPage> =>
+      Promise.resolve({
+        nodes: mockGitHub.issues.filter((n) => ["acme/web", "acme/api"].includes((n.repository?.nameWithOwner ?? "").toLowerCase())),
+      });
     const routed = new RoutingSource(new FixtureSource(mockSites, mockLinkTypes), new GitHubSource(api), kinds.kindOf);
     const res = await new MultiSiteLoader(routed).load(
       { mode: "jql", jql: "", github: "(repo:acme/web OR repo:acme/api) is:open" },
@@ -241,7 +242,7 @@ describe("loading Jira and GitHub sites together", () => {
   it("keeps a ticket an OR branch matches outside the repos the other branch names", async () => {
     const api = new FixtureGitHubApi(mockGitHub);
     const fromApi = mockGitHub.issues.filter((n) => (n.repository?.nameWithOwner ?? "").toLowerCase() === "acme/api");
-    api.search = (): Promise<GhNode[]> => Promise.resolve(fromApi); // what GitHub returns for the label branch
+    api.search = (): Promise<GhSearchPage> => Promise.resolve({ nodes: fromApi }); // what GitHub returns for the label branch
     const routed = new RoutingSource(new FixtureSource(mockSites, mockLinkTypes), new GitHubSource(api), kinds.kindOf);
     const res = await new MultiSiteLoader(routed).load(
       { mode: "jql", jql: "", github: "(repo:acme/web OR label:security)" },
