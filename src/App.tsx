@@ -297,7 +297,7 @@ function Shell(): ReactElement {
   const cutShort = useMemo(
     () =>
       overCap?.counted === "matches" && overCap.more && overCap.overview && overviewIssues
-        ? { nodes: overviewIssues, data: overCap.overview }
+        ? { nodes: overviewIssues, data: overCap.overview, searches: overCap.searches }
         : undefined,
     [overCap, overviewIssues],
   );

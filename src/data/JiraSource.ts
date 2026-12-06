@@ -45,6 +45,8 @@ export interface JiraSource {
    * many, and there may be more. On GitHub sites, none.
    */
   findUsers(siteId: string, query: string): Promise<RawUser[]>;
+  /** Up to USER_SEARCH_MAX users who can be assigned the project's tickets (`GET /user/assignable/search`). On GitHub sites, none. */
+  fetchAssignableUsers(siteId: string, project: string): Promise<RawUser[]>;
   /** The signed-in user on this site (`GET /myself`). */
   fetchMyself(siteId: string): Promise<RawUser>;
 }

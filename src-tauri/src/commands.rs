@@ -266,6 +266,12 @@ pub(crate) async fn find_users(state: State<'_, AppState>, site_id: String, quer
     state.backend().find_users(&site, &query).await
 }
 
+#[tauri::command]
+pub(crate) async fn fetch_assignable_users(state: State<'_, AppState>, site_id: String, project: String) -> Result<Vec<Value>, String> {
+    let site = state.jira_site(&site_id)?;
+    state.backend().assignable_users(&site, &project).await
+}
+
 /// How many issues and pull requests a GitHub search matches (the site's filter is already in `query`).
 #[tauri::command]
 pub(crate) async fn gh_count(state: State<'_, AppState>, site_id: String, query: String) -> Result<u64, String> {
