@@ -163,6 +163,31 @@ describe("countValues", () => {
   });
 });
 
+describe("countValues across searches", () => {
+  it("keeps every search's counts, one by one and grouped, within one limit of requests at a time", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    let inFlight = 0;
+    let most = 0;
+    const source = Object.assign(Object.create(inner) as FixtureSource, {
+      countByJql: async (s: string, j: string) => {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight--;
+        return inner.countByJql(s, j);
+      },
+    });
+    const searches = [
+      { siteId: "acme", query: "project = CORE" },
+      { siteId: "acme", query: "project = WEB" },
+      { siteId: "partner", query: "project = PAY" },
+    ];
+    const statuses = Array.from({ length: MAX_COUNTED_VALUES + 120 }, (_, i) => `S${i}`);
+    const limit = countLimit();
+    await countValues(source, searches, sites, "status", statuses, {}, [], limit);
+    expect(most).toBe(limit.concurrency);
+  });
+});
+
 describe("countsAreEstimates", () => {
   it("is true when a Jira site counts, as Jira's counts are approximate; GitHub's are exact", () => {
     expect(countsAreEstimates([{ siteId: "acme", query: "" }], sites)).toBe(true);
