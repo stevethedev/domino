@@ -376,6 +376,26 @@ impl JiraBackend for MockBackend {
         types.dedup();
         Ok(Value::Array(types.into_iter().map(|name| json!({ "name": name, "statuses": statuses })).collect()))
     }
+
+    /// The fixtures' assignees, reporters and signed-in user whose name or email contains `query` (any case).
+    async fn find_users(&self, site: &SiteConfig, query: &str) -> JiraResult<Vec<Value>> {
+        let data = self.site_data(site)?;
+        let q = query.to_lowercase();
+        let people = issues(data)
+            .flat_map(|i| [i.pointer("/fields/assignee"), i.pointer("/fields/reporter")])
+            .chain([data.get("myself")])
+            .flatten()
+            .filter(|u| u.get("accountId").and_then(Value::as_str).is_some());
+        let mut found: Vec<Value> = Vec::new();
+        for u in people {
+            let matches = ["/displayName", "/emailAddress"].iter().any(|p| str_at(u, p).to_lowercase().contains(&q));
+            if matches && !found.iter().any(|f| f["accountId"] == u["accountId"]) {
+                found.push(u.clone());
+            }
+        }
+        found.truncate(crate::jira::USER_SEARCH_MAX);
+        Ok(found)
+    }
 }
 
 #[cfg(test)]
@@ -520,6 +540,16 @@ mod tests {
         assert!(types.iter().all(|t| t["statuses"].as_array().is_some_and(|s| !s.is_empty())));
         let none = b.project_statuses(c.site("acme").unwrap(), "NOPE").await.unwrap();
         assert_eq!(none, json!([]));
+    }
+
+    #[tokio::test]
+    async fn finds_the_sites_users_by_name() {
+        let b = MockBackend::new(HashSet::new()).unwrap();
+        let c = cfg();
+        let found = b.find_users(c.site("partner").unwrap(), "noor").await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["displayName"], "Noor Haddad");
+        assert!(b.find_users(c.site("acme").unwrap(), "Noor Haddad").await.unwrap().is_empty(), "she's only on Partner");
     }
 
     #[tokio::test]

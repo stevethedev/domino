@@ -1,4 +1,4 @@
-import type { JiraSource, SearchResult } from "./JiraSource";
+import { USER_SEARCH_MAX, type JiraSource, type SearchResult } from "./JiraSource";
 import type {
   RawIssue,
   RawIssueChangeLog,
@@ -96,6 +96,22 @@ export class FixtureSource implements JiraSource {
       const site = this.site(siteId);
       const types = new Set(site.issues.filter((i) => i.key.startsWith(`${project}-`)).flatMap((i) => i.fields.issuetype?.name ?? []));
       return [...types].sort().map((name) => ({ name, statuses: site.statuses ?? [] }));
+    });
+  }
+
+  /** The fixtures' assignees, reporters and signed-in user whose name or email contains `query`, any case (as the Rust mock does). */
+  findUsers(siteId: string, query: string): Promise<RawUser[]> {
+    return settle(() => {
+      const site = this.site(siteId);
+      const q = query.toLowerCase();
+      const people = [...site.issues.flatMap((i) => [i.fields.assignee, i.fields.reporter]), site.myself];
+      const found = new Map<string, RawUser>();
+      for (const u of people) {
+        if (!u?.accountId || found.has(u.accountId)) continue;
+        const email = (u as { emailAddress?: unknown }).emailAddress;
+        if ([u.displayName, typeof email === "string" ? email : ""].some((s) => s.toLowerCase().includes(q))) found.set(u.accountId, u);
+      }
+      return [...found.values()].slice(0, USER_SEARCH_MAX);
     });
   }
 

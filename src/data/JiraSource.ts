@@ -9,6 +9,9 @@ import type {
   RawUser,
 } from "./jiraTypes";
 
+/** The most users one `findUsers` gives (as the Rust core's USER_SEARCH_MAX). */
+export const USER_SEARCH_MAX = 100;
+
 /**
  * A search's tickets, with how many it matched in all where the site says (GitHub does; Jira's
  * search doesn't): more than `issues` when the site stopped short (GitHub returns at most 1,000).
@@ -37,6 +40,11 @@ export interface JiraSource {
   fetchStatuses(siteId: string): Promise<RawStatusDef[]>;
   /** A project's issue types, each with the statuses it can be in. On GitHub sites, the project is ignored. */
   fetchProjectStatuses(siteId: string, project: string): Promise<RawProjectIssueType[]>;
+  /**
+   * Users whose name or email matches `query` (`GET /user/search`), at most USER_SEARCH_MAX: as
+   * many, and there may be more. On GitHub sites, none.
+   */
+  findUsers(siteId: string, query: string): Promise<RawUser[]>;
   /** The signed-in user on this site (`GET /myself`). */
   fetchMyself(siteId: string): Promise<RawUser>;
 }

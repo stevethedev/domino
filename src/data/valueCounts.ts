@@ -3,7 +3,7 @@ import { siteKindOf, type SiteConfig } from "../config/types";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import { NO_PRIORITY, UNASSIGNED } from "../graph/visible";
 import { combineGitHubQuery } from "./github/query";
-import type { JiraSource } from "./JiraSource";
+import { USER_SEARCH_MAX, type JiraSource } from "./JiraSource";
 import { combineJql } from "./jqlPresets";
 import type { SiteSearch } from "./MultiSiteLoader";
 import type { AssigneeAccounts } from "./narrowQuery";
@@ -43,6 +43,7 @@ type Clause = Readonly<{ add: string }> | "none" | null;
  * them exactly. `accounts` gives a Jira site's account ids for assignee names.
  */
 export function valueClause(field: CountField, value: string, isGitHub: boolean, accounts: AssigneeAccounts = {}): Clause {
+  // (`accounts` naming a name with no ids: the site was asked, and has nobody by that name.)
   if (isGitHub) return gitHubClause(field, value);
   switch (field) {
     case "category": {
@@ -57,8 +58,9 @@ export function valueClause(field: CountField, value: string, isGitHub: boolean,
       return { add: value === NO_PRIORITY ? "priority is EMPTY" : `priority = ${jqlString(value)}` };
     case "assignee": {
       if (value === UNASSIGNED) return { add: "assignee is EMPTY" };
-      const ids = Object.hasOwn(accounts, value) ? accounts[value] : [];
-      return ids.length ? { add: `assignee in (${ids.map(jqlString).join(", ")})` } : null;
+      if (!Object.hasOwn(accounts, value)) return null;
+      const ids = accounts[value] ?? [];
+      return ids.length ? { add: `assignee in (${ids.map(jqlString).join(", ")})` } : "none";
     }
   }
 }
@@ -108,6 +110,59 @@ export function countsAreEstimates(searches: readonly SiteSearch[], sites: reado
   return searches.some((s) => kindOf.get(s.siteId) !== "github");
 }
 
+/** A lookup's account ids per site and name, with the names it couldn't settle on each site. */
+export type AssigneeLookup = Readonly<{
+  accounts: Record<string, AssigneeAccounts>;
+  /** Per site, names whose lookup failed or was cut short: their ids there may be incomplete. */
+  unsettled: Readonly<Record<string, readonly string[]>>;
+}>;
+
+/**
+ * Each Jira site's account ids for these assignee names: the users the site lists under each name,
+ * with those `seen` on its tickets. A name nobody on the site has gets none, so its count there is
+ * 0. A name the site can't settle (the lookup failed, or filled a page, so another account with it
+ * may be past it) keeps what was found and seen, and is listed as unsettled.
+ * Jira lists active users only, so like the ids seen, this takes a name to be the people found.
+ */
+export async function lookUpAssignees(
+  source: JiraSource,
+  sites: readonly SiteConfig[],
+  siteIds: readonly string[],
+  names: readonly string[],
+  seen: Readonly<Record<string, AssigneeAccounts>> = {},
+): Promise<AssigneeLookup> {
+  const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
+  const asks = [...new Set(siteIds)]
+    .filter((id) => jira.has(id))
+    .flatMap((siteId) => names.filter((n) => n !== UNASSIGNED && n.trim()).map((name) => [siteId, name] as const));
+  const limit = pLimit(CONCURRENCY);
+  const found = await Promise.all(
+    asks.map(([siteId, name]) =>
+      limit(async (): Promise<Readonly<{ ids: readonly string[]; settled: boolean }>> => {
+        try {
+          const users = await source.findUsers(siteId, name);
+          const ids = users.flatMap((u) => (u.displayName === name && typeof u.accountId === "string" ? [u.accountId] : []));
+          return { ids, settled: users.length < USER_SEARCH_MAX };
+        } catch {
+          return { ids: [], settled: false };
+        }
+      }),
+    ),
+  );
+  const accounts = Object.fromEntries(Object.entries(seen).map(([siteId, byName]) => [siteId, { ...byName }]));
+  const unsettled: Record<string, string[]> = {};
+  asks.forEach(([siteId, name], i) => {
+    const { ids, settled } = found[i] ?? { ids: [], settled: false };
+    if (!settled) (unsettled[siteId] ??= []).push(name);
+    // Nothing found and nothing settled: leave the name as seen (or absent, so it can't be counted).
+    if (!settled && ids.length === 0) return;
+    const bySite = (accounts[siteId] ??= {});
+    const known = Object.hasOwn(bySite, name) ? (bySite[name] ?? []) : [];
+    bySite[name] = [...new Set([...known, ...ids])].sort();
+  });
+  return { accounts, unsettled };
+}
+
 /**
  * How many tickets of the whole query each value covers, summed over the sites' searches (the
  * first MAX_COUNTED_VALUES values). Where a site can't count a value, or fails to, its `searched`
@@ -124,11 +179,21 @@ export async function countValues(
   run: CountRunner = countLimit(),
 ): Promise<ValueCounts> {
   const counted = values.slice(0, MAX_COUNTED_VALUES);
+  const { accounts: ids, unsettled } =
+    field === "assignee"
+      ? await lookUpAssignees(
+          source,
+          sites,
+          searches.map((s) => s.siteId),
+          counted,
+          accounts,
+        )
+      : { accounts, unsettled: {} };
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
   const tasks = counted.flatMap((value) =>
     searches.map(({ siteId, query }) => async (): Promise<number | null> => {
       const isGitHub = kindOf.get(siteId) === "github";
-      const clause = valueClause(field, value, isGitHub, accounts[siteId]);
+      const clause = valueClause(field, value, isGitHub, ids[siteId]);
       if (clause === "none") return 0;
       if (clause === null) return null;
       try {
@@ -149,7 +214,9 @@ export async function countValues(
           .map((siteId): ValueCount => {
             const ns = perSearch.filter((_, i) => searches[i]?.siteId === siteId);
             const sum = ns.reduce<number>((a, n) => a + (n ?? 0), 0);
-            if (ns.every((n) => n !== null)) return { n: sum, exact: true };
+            // A name the site's lookup couldn't settle may have accounts it didn't find: at least `sum`.
+            const settled = !unsettled[siteId]?.includes(value);
+            if (settled && ns.every((n) => n !== null)) return { n: sum, exact: true };
             const seen = searched.filter((x) => x.siteId === siteId && FIELD_VALUE[field](x) === value).length;
             return { n: Math.max(sum, seen), exact: false };
           })
