@@ -302,17 +302,18 @@ function Shell(): ReactElement {
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
-  // Each assignee's Jira account ids, so the sites can count tickets by assignee too.
+  // Each assignee's Jira account ids (on the tickets searched, or listed as assignable), so the sites can count tickets by assignee too.
   const countAccounts = useMemo(
     () =>
       cutShort
         ? assigneeAccountsOf(
             cutShort.nodes,
-            [...new Set(cutShort.nodes.flatMap((n) => n.assigneeName ?? []))],
+            [...new Set([...cutShort.nodes.flatMap((n) => n.assigneeName ?? []), ...(serverValues?.assignees ?? [])])],
             domino.config?.sites ?? NO_SITES,
+            serverValues?.assigneeAccounts,
           )
         : {},
-    [cutShort, domino.config],
+    [cutShort, domino.config, serverValues],
   );
   const valueCounter = useValueCounts(
     jiraSource,

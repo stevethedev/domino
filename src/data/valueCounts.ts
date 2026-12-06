@@ -27,7 +27,7 @@ export const FIELD_VALUE: Readonly<Record<CountField, (n: GraphNode) => string>>
 export type ValueCount = Readonly<{ n: number; exact: boolean }>;
 export type ValueCounts = Readonly<Record<string, ValueCount>>;
 
-/** The most values counted for one filter, so a menu of hundreds doesn't send hundreds of searches. */
+/** The values of one filter counted one by one; the rest are counted in groups (see countInGroups). */
 export const MAX_COUNTED_VALUES = 40;
 /** Searches in flight at once while counting. */
 const CONCURRENCY = 4;
@@ -110,18 +110,22 @@ export function countsAreEstimates(searches: readonly SiteSearch[], sites: reado
   return searches.some((s) => kindOf.get(s.siteId) !== "github");
 }
 
+/** The most user lookups one count of the Assignee filter makes. */
+export const MAX_LOOKUPS = 100;
+
 /** A lookup's account ids per site and name, with the names it couldn't settle on each site. */
 export type AssigneeLookup = Readonly<{
   accounts: Record<string, AssigneeAccounts>;
-  /** Per site, names whose lookup failed or was cut short: their ids there may be incomplete. */
+  /** Per site, names whose lookup failed, was cut short or wasn't made: their ids there may be incomplete. */
   unsettled: Readonly<Record<string, readonly string[]>>;
 }>;
 
 /**
  * Each Jira site's account ids for these assignee names: the users the site lists under each name,
- * with those `seen` on its tickets. A name nobody on the site has gets none, so its count there is
- * 0. A name the site can't settle (the lookup failed, or filled a page, so another account with it
- * may be past it) keeps what was found and seen, and is listed as unsettled.
+ * with those `seen` (on its tickets, or listed as assignable). A name nobody on the site has gets
+ * none, so its count there is 0. A name the site can't settle (the lookup failed, filled a page so
+ * another account with it may be past it, or wasn't made) keeps what was found and seen, and is
+ * listed as unsettled. Names with no ids yet on a site are looked up first, MAX_LOOKUPS in all.
  * Jira lists active users only, so like the ids seen, this takes a name to be the people found.
  */
 export async function lookUpAssignees(
@@ -132,9 +136,11 @@ export async function lookUpAssignees(
   seen: Readonly<Record<string, AssigneeAccounts>> = {},
 ): Promise<AssigneeLookup> {
   const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
-  const asks = [...new Set(siteIds)]
+  const isSeen = ([siteId, name]: readonly [string, string]): boolean => Object.hasOwn(seen[siteId] ?? {}, name);
+  const all = [...new Set(siteIds)]
     .filter((id) => jira.has(id))
     .flatMap((siteId) => names.filter((n) => n !== UNASSIGNED && n.trim()).map((name) => [siteId, name] as const));
+  const asks = [...all.filter((a) => !isSeen(a)), ...all.filter(isSeen)].slice(0, MAX_LOOKUPS);
   const limit = pLimit(CONCURRENCY);
   const found = await Promise.all(
     asks.map(([siteId, name]) =>
@@ -151,6 +157,7 @@ export async function lookUpAssignees(
   );
   const accounts = Object.fromEntries(Object.entries(seen).map(([siteId, byName]) => [siteId, { ...byName }]));
   const unsettled: Record<string, string[]> = {};
+  for (const [siteId, name] of all.filter((a) => !asks.includes(a))) (unsettled[siteId] ??= []).push(name);
   asks.forEach(([siteId, name], i) => {
     const { ids, settled } = found[i] ?? { ids: [], settled: false };
     if (!settled) (unsettled[siteId] ??= []).push(name);
@@ -163,10 +170,52 @@ export async function lookUpAssignees(
   return { accounts, unsettled };
 }
 
+/** Searches each site's search may spend counting the values past the first MAX_COUNTED_VALUES. */
+export const MAX_GROUP_SEARCHES = 40;
+/** The most values one of those searches counts together. */
+export const MAX_GROUP = 50;
+
+type Candidate = Readonly<{ value: string; add: string }>;
+
 /**
- * How many tickets of the whole query each value covers, summed over the sites' searches (the
- * first MAX_COUNTED_VALUES values). Where a site can't count a value, or fails to, its `searched`
- * tickets stand in (a lower bound, as they're part of its query) and the count isn't exact.
+ * Each candidate's count on one search, a group at a time: a group counting none puts every value
+ * in it at 0; one counting some is split in half and counted again, down to single values, within
+ * MAX_GROUP_SEARCHES (values left over are null). Jira counts a group with OR; GitHub search can't
+ * OR qualifiers, so there each value is its own group.
+ */
+export async function countInGroups(
+  count: (add: string) => Promise<number | null>,
+  candidates: readonly Candidate[],
+  isGitHub: boolean,
+  run: CountRunner = countLimit(),
+): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
+  const size = isGitHub ? 1 : MAX_GROUP;
+  let queue: (readonly Candidate[])[] = [];
+  for (let i = 0; i < candidates.length; i += size) queue.push(candidates.slice(i, i + size));
+  let budget = MAX_GROUP_SEARCHES;
+  while (queue.length) {
+    const round = queue.slice(0, budget);
+    for (const c of queue.slice(budget).flat()) out.set(c.value, null);
+    budget -= round.length;
+    const ns = await Promise.all(
+      round.map((g) => run(() => count(g.length === 1 ? (g[0]?.add ?? "") : g.map((c) => `(${c.add})`).join(" OR ")))),
+    );
+    queue = [];
+    round.forEach((g, i) => {
+      const n = ns[i] ?? null;
+      if (n === null || n === 0 || g.length === 1) for (const c of g) out.set(c.value, n);
+      else queue.push(g.slice(0, Math.ceil(g.length / 2)), g.slice(Math.ceil(g.length / 2)));
+    });
+  }
+  return out;
+}
+
+/**
+ * How many tickets of the whole query each value covers, summed over the sites' searches: the
+ * first MAX_COUNTED_VALUES one by one, the rest in groups (see countInGroups). Where a site can't
+ * count a value, or fails to, its `searched` tickets stand in (a lower bound, as they're part of
+ * its query) and the count isn't exact.
  */
 export async function countValues(
   source: JiraSource,
@@ -178,50 +227,58 @@ export async function countValues(
   searched: readonly GraphNode[] = [],
   run: CountRunner = countLimit(),
 ): Promise<ValueCounts> {
-  const counted = values.slice(0, MAX_COUNTED_VALUES);
+  const unique = [...new Set(values)];
   const { accounts: ids, unsettled } =
     field === "assignee"
       ? await lookUpAssignees(
           source,
           sites,
           searches.map((s) => s.siteId),
-          counted,
+          unique,
           accounts,
         )
       : { accounts, unsettled: {} };
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
-  const tasks = counted.flatMap((value) =>
-    searches.map(({ siteId, query }) => async (): Promise<number | null> => {
+  // Each search's count of each value.
+  const perSearch = await Promise.all(
+    searches.map(async ({ siteId, query }): Promise<Map<string, number | null>> => {
       const isGitHub = kindOf.get(siteId) === "github";
-      const clause = valueClause(field, value, isGitHub, ids[siteId]);
-      if (clause === "none") return 0;
-      if (clause === null) return null;
-      try {
-        return await source.countByJql(siteId, isGitHub ? combineGitHubQuery(query, clause.add) : combineJql(query, clause.add));
-      } catch {
-        return null;
-      }
+      const count = async (add: string): Promise<number | null> => {
+        try {
+          return await source.countByJql(siteId, isGitHub ? combineGitHubQuery(query, add) : combineJql(query, add));
+        } catch {
+          return null;
+        }
+      };
+      const out = new Map<string, number | null>();
+      const singles: Candidate[] = [];
+      const grouped: Candidate[] = [];
+      unique.forEach((value, i) => {
+        const clause = valueClause(field, value, isGitHub, ids[siteId]);
+        if (clause === "none" || clause === null) out.set(value, clause === "none" ? 0 : null);
+        else (i < MAX_COUNTED_VALUES ? singles : grouped).push({ value, add: clause.add });
+      });
+      const ns = await Promise.all(singles.map((c) => run(() => count(c.add))));
+      singles.forEach((c, i) => out.set(c.value, ns[i] ?? null));
+      for (const [v, n] of await countInGroups(count, grouped, isGitHub, run)) out.set(v, n);
+      return out;
     }),
   );
-  const results = await Promise.all(tasks.map((task) => run(task)));
   const siteIds = [...new Set(searches.map((s) => s.siteId))];
   return Object.fromEntries(
-    counted.map((value, v): [string, ValueCount] => {
-      const perSearch = results.slice(v * searches.length, (v + 1) * searches.length);
-      return [
-        value,
-        siteIds
-          .map((siteId): ValueCount => {
-            const ns = perSearch.filter((_, i) => searches[i]?.siteId === siteId);
-            const sum = ns.reduce<number>((a, n) => a + (n ?? 0), 0);
-            // A name the site's lookup couldn't settle may have accounts it didn't find: at least `sum`.
-            const settled = !unsettled[siteId]?.includes(value);
-            if (settled && ns.every((n) => n !== null)) return { n: sum, exact: true };
-            const seen = searched.filter((x) => x.siteId === siteId && FIELD_VALUE[field](x) === value).length;
-            return { n: Math.max(sum, seen), exact: false };
-          })
-          .reduce((a, b) => ({ n: a.n + b.n, exact: a.exact && b.exact }), { n: 0, exact: true }),
-      ];
-    }),
+    unique.map((value): [string, ValueCount] => [
+      value,
+      siteIds
+        .map((siteId): ValueCount => {
+          const ns = searches.flatMap((s, i) => (s.siteId === siteId ? [perSearch[i]?.get(value) ?? null] : []));
+          const sum = ns.reduce<number>((a, n) => a + (n ?? 0), 0);
+          // A name the site's lookup couldn't settle may have accounts it didn't find: at least `sum`.
+          const settled = !unsettled[siteId]?.includes(value);
+          if (settled && ns.every((n) => n !== null)) return { n: sum, exact: true };
+          const seen = searched.filter((x) => x.siteId === siteId && FIELD_VALUE[field](x) === value).length;
+          return { n: Math.max(sum, seen), exact: false };
+        })
+        .reduce((a, b) => ({ n: a.n + b.n, exact: a.exact && b.exact }), { n: 0, exact: true }),
+    ]),
   );
 }
