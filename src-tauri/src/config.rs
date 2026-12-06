@@ -85,15 +85,33 @@ pub(crate) struct DominoConfig {
     pub limits: Limits,
 }
 
-/// How many tickets a load may bring in. Out-of-range values are clamped by `validated`, not rejected:
-/// a typo here shouldn't cost the user their sites.
+/// How many tickets a load may bring in. Out-of-range values are clamped (any number when read, then
+/// into range by `validated`), not rejected: a typo here shouldn't cost the user their sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Limits {
     /// The most tickets a scope may draw (loaded tickets plus the ones they link to).
+    #[serde(deserialize_with = "lenient_max_tickets")]
     pub max_tickets: u32,
     /// How many tickets a query over `max_tickets` is searched for on each site, to count them.
+    #[serde(deserialize_with = "lenient_max_overview_tickets")]
     pub max_overview_tickets: u32,
+}
+
+/// A limit from any JSON number, rounded and pulled into `u32` (`clamped` then brings it into range);
+/// anything else is `default`. So a hand-edited `-1` or `1e12` can't make the whole file unreadable.
+fn lenient_limit<'de, D: serde::Deserializer<'de>>(d: D, default: u32) -> Result<u32, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped into u32's range first")]
+    Ok(v.as_f64().map_or(default, |n| n.clamp(0.0, f64::from(u32::MAX)).round() as u32))
+}
+
+fn lenient_max_tickets<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    lenient_limit(d, Limits::default().max_tickets)
+}
+
+fn lenient_max_overview_tickets<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    lenient_limit(d, Limits::default().max_overview_tickets)
 }
 
 impl Limits {
@@ -644,6 +662,24 @@ mod tests {
         let mut c = seed();
         c.limits = Limits { max_tickets: 5000, max_overview_tickets: 100 };
         assert_eq!(c.validated().unwrap().limits, Limits { max_tickets: 2000, max_overview_tickets: 2000 });
+    }
+
+    #[test]
+    fn a_file_with_limits_out_of_range_loads_them_clamped_and_keeps_its_sites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("domino.config.json");
+        let file = ConfigFile::new(dir.path());
+        let with = |limits: serde_json::Value| {
+            let mut v: serde_json::Value = serde_json::from_str(SEED_CONFIG).unwrap();
+            v["limits"] = limits;
+            fs::write(&path, v.to_string()).unwrap();
+            file.read_existing()
+        };
+        let cfg = with(serde_json::json!({ "maxTickets": -1, "maxOverviewTickets": 1e12 })).unwrap();
+        assert_eq!(cfg.sites.len(), 4);
+        assert_eq!(cfg.limits, Limits { max_tickets: 10, max_overview_tickets: 10_000 });
+        let cfg = with(serde_json::json!({ "maxTickets": 99.6, "maxOverviewTickets": "lots" })).unwrap();
+        assert_eq!(cfg.limits, Limits { max_tickets: 100, max_overview_tickets: 2000 }, "rounded; not a number is the default");
     }
 
     #[test]
