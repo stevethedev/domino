@@ -27,9 +27,11 @@ export type SiteError = { siteId: string; message: string; incomplete?: true };
 /**
  * How far over the cap a scope is. `matches`: the query's tickets, counted by searching every site up to
  * `maxOverview` each (`more` when a site had more than that). `nodes`: the scope's tickets fit, but with
- * the tickets they link to it went over, and loading stopped there (so there may be more).
+ * the tickets they link to it went over, and loading stopped there (so there may be more). `short`: a
+ * site's search returned fewer tickets than its exact total (GitHub's stops at 1,000), so the count
+ * holds but what was found can't be narrowed.
  */
-export type OverCapCount = Readonly<{ counted: "matches" | "nodes"; count: number; more: boolean }>;
+export type OverCapCount = Readonly<{ counted: "matches" | "nodes"; count: number; more: boolean; short?: true }>;
 
 export type LoadResult =
   | { kind: "ok"; data: RawSiteData[]; errors: SiteError[] }
@@ -260,7 +262,10 @@ class LoadRun {
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
     if (count > this.maxNodes || more)
-      throw new OverCap({ counted: "matches", count, more: more || searched.includes("failed") }, await this.overviewOf(done));
+      throw new OverCap(
+        { counted: "matches", count, more: more || searched.includes("failed"), ...(anyShort ? { short: true } : {}) },
+        await this.overviewOf(done),
+      );
     try {
       await Promise.all(
         kept.map(async ({ siteId, found, returned, total, short }) => {
@@ -361,7 +366,7 @@ class LoadRun {
     await Promise.all(searched.map((s) => this.ensurePriorities(s.siteId)));
     return searched.map(({ siteId, found }) => ({
       siteId,
-      issues: found.slice(0, this.maxOverview),
+      issues: [...found],
       remoteLinks: {},
       linkTypes: DEFAULT_LINK_TYPES,
       priorities: getOrThrow(this.states, siteId).priorities,
