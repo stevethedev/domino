@@ -182,6 +182,16 @@ describe("MultiSiteLoader", () => {
     expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: true, errors: [{ siteId: "partner" }] });
   });
 
+  it("counts a query over the cap exactly when another site has no query to run", async () => {
+    const noFilter = selected.map((s) => (s.id === "partner" ? { ...s, baseJql: undefined } : s));
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      noFilter,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: false, errors: [{ siteId: "partner" }] });
+  });
+
   it("never searches less than a load can show", async () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     const search = vi.spyOn(inner, "fetchByJql");
