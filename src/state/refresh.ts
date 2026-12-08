@@ -30,7 +30,8 @@ export function mergeBySite(current: Shown | null, next: LoadResult, now: number
   const before = current?.result.kind === "ok" ? current.result : null;
   const shownAt = (siteId: string): number | undefined =>
     current && Object.hasOwn(current.ages, siteId) ? current.ages[siteId] : undefined;
-  const failed = new Set(next.errors.map((e) => e.siteId));
+  // An incomplete site loaded fine, so its fresh data replaces what was shown.
+  const failed = new Set(next.errors.filter((e) => !e.incomplete).map((e) => e.siteId));
   const kept = before ? before.data.filter((d) => failed.has(d.siteId) && shownAt(d.siteId) !== undefined) : [];
   const keptIds = new Set(kept.map((d) => d.siteId));
   const data = [...next.data.filter((d) => !keptIds.has(d.siteId)), ...kept];

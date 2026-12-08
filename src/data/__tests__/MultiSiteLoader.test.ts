@@ -167,8 +167,19 @@ describe("MultiSiteLoader", () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
       if (res.kind !== "ok") throw new Error("expected ok");
       expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
-      expect(res.errors).toEqual([{ siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown }]);
+      expect(res.errors).toEqual([
+        { siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown, incomplete: true },
+      ]);
     });
+  });
+
+  it("counts a query over the cap as more than the sites that answered when another site's search fails", async () => {
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"])), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: true, errors: [{ siteId: "partner" }] });
   });
 
   it("never searches less than a load can show", async () => {

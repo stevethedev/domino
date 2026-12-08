@@ -18,7 +18,8 @@ export type Scope =
   | { mode: "epic"; siteId: string; key: string }
   | { mode: "seed"; siteId: string; key: string; depth: number };
 
-export type SiteError = { siteId: string; message: string };
+/** A site that failed to load, or (`incomplete`) loaded fine but not everything its search matched. */
+export type SiteError = { siteId: string; message: string; incomplete?: true };
 
 /**
  * How far over the cap a scope is. `matches`: the query's tickets, counted by searching every site up to
@@ -117,6 +118,8 @@ class LoadRun {
   private readonly states = new Map<string, SiteState>();
   private readonly limits = new Map<string, LimitFunction>();
   private readonly errors = new Map<string, string>();
+  /** Sites in `errors` whose load succeeded, short of everything their search matched. */
+  private readonly incomplete = new Set<string>();
   private readonly linkTypesLoaded = new Map<string, Promise<void>>();
   private readonly prioritiesLoaded = new Map<string, Promise<void>>();
   private readonly reported = new Set<string>();
@@ -191,7 +194,9 @@ class LoadRun {
   }
 
   errorList(): SiteError[] {
-    return [...this.errors].map(([siteId, message]) => ({ siteId, message }));
+    return [...this.errors].map(([siteId, message]) =>
+      this.incomplete.has(siteId) ? { siteId, message, incomplete: true } : { siteId, message },
+    );
   }
 
   // ---- modes ---------------------------------------------------------------
@@ -222,16 +227,19 @@ class LoadRun {
     const count = done.reduce((n, s) => n + (s.total ?? Math.min(s.found.length, this.maxOverview)), 0);
     // A site past maxOverview (which is at least maxNodes) is over on its own, though its count stops at maxOverview.
     const more = done.some((s) => s.total === undefined && s.found.length > this.maxOverview);
-    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more });
+    // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
+    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more: more || done.length < searched.length });
     await Promise.all(
       done.map(async ({ siteId, found, total }) => {
         const ok = await this.guard(siteId, () => this.addFull(siteId, found));
         // A search that stopped short of its total (GitHub's returns at most 1,000) loads what it returned, and says so.
-        if (ok && total !== undefined && total > found.length && !this.errors.has(siteId))
+        if (ok && total !== undefined && total > found.length && !this.errors.has(siteId)) {
+          this.incomplete.add(siteId);
           this.errors.set(
             siteId,
             `The search returned only ${found.length.toLocaleString()} of the ${total.toLocaleString()} tickets it matched: narrow the query to load them all`,
           );
+        }
         // JQL loads don't expand into other sites, so this site is done.
         if (ok) this.report(siteId, "loaded");
       }),
