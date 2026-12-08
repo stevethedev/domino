@@ -170,16 +170,18 @@ describe("MultiSiteLoader", () => {
       });
     };
 
-    it("counts the site by its total, so the query is over the limit", async () => {
+    it("counts the site by its total, so the query is over the limit, and says its search stopped short", async () => {
       const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
-      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false });
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false, short: true });
     });
 
     it("loads what it returned when the total fits, saying the site's tickets are incomplete", async () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
       if (res.kind !== "ok") throw new Error("expected ok");
       expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
-      expect(res.errors).toEqual([{ siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown }]);
+      expect(res.errors).toEqual([
+        { siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown, incomplete: true },
+      ]);
     });
 
     it("can't narrow it, though its total fits, as the filters would see only what it returned", async () => {
@@ -187,6 +189,41 @@ describe("MultiSiteLoader", () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
       expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
     });
+  });
+
+  it("keeps every ticket a complete search found in the overview, so the filters count what narrowing loads", async () => {
+    // Partner's search finds all 11 tickets (one more than the overview limit) and says that's all it matched.
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const complete: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: async (s: string, j: string, m?: number) => {
+        const res = await inner.fetchByJql(s, j, m);
+        return s === "partner" ? { issues: res.issues, total: res.issues.length } : res;
+      },
+    });
+    const partner = selected.filter((s) => s.id === "partner");
+    const res = await new MultiSiteLoader(complete, { maxNodes: 10, maxOverview: 10 }).load({ mode: "jql", jql: "" }, partner, sites);
+    if (res.kind !== "overCap") throw new Error("expected overCap");
+    expect(res).toMatchObject({ count: 11, more: false });
+    expect(res.overview?.map((d) => d.issues.length)).toEqual([11]);
+  });
+
+  it("counts a query over the cap as more than the sites that answered when another site's search fails", async () => {
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"])), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: true, errors: [{ siteId: "partner" }] });
+  });
+
+  it("counts a query over the cap exactly when another site has no query to run", async () => {
+    const noFilter = selected.map((s) => (s.id === "partner" ? { ...s, baseJql: undefined } : s));
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      noFilter,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: false, errors: [{ siteId: "partner" }] });
   });
 
   it("never searches less than a load can show", async () => {
