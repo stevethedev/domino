@@ -14,18 +14,24 @@ const CATEGORY_ID: Partial<Record<StatusCategory, number>> = { todo: 2, inprogre
 const jqlString = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const notIn = (field: string, values: readonly string[]): string => `${field} not in (${values.map(jqlString).join(", ")})`;
 
+/** The status and priority names a Jira site has, spelled as it spells them. */
+export type JiraNames = Readonly<{ statuses: Pick<ReadonlySet<string>, "has">; priorities: Pick<ReadonlySet<string>, "has"> }>;
+
 /**
- * JQL leaving out what the filters hide, or "" for none. Assignees are left out: the filters name
- * them, and JQL wants account ids. `priority not in (…)` also drops tickets with no priority, so it
- * is only written when the filters hide those too.
+ * JQL leaving out what the filters hide, or "" for none. JQL matches names in any case and the
+ * filters exactly, so a status or priority is named only if `site` spells it the same way (another
+ * site's "In review" would drop this one's "In Review"). Types are left out, as there's no list of a
+ * site's own to check them against, and so are assignees: the filters name them, and JQL wants
+ * account ids. `priority not in (…)` also drops tickets with no priority, so it is only written when
+ * the filters hide those too.
  */
-export function narrowJql(f: IssueFilters): string {
+export function narrowJql(f: IssueFilters, site: JiraNames): string {
   const clauses: string[] = [];
   const categories = f.hiddenCategories.flatMap((c) => CATEGORY_ID[c] ?? []);
   if (categories.length) clauses.push(`statusCategory not in (${categories.join(", ")})`);
-  if (f.hiddenStatuses.length) clauses.push(notIn("status", f.hiddenStatuses));
-  if (f.hiddenTypes.length) clauses.push(notIn("issuetype", f.hiddenTypes));
-  const priorities = f.hiddenPriorities.filter((p) => p !== NO_PRIORITY);
+  const statuses = f.hiddenStatuses.filter((s) => site.statuses.has(s));
+  if (statuses.length) clauses.push(notIn("status", statuses));
+  const priorities = f.hiddenPriorities.filter((p) => p !== NO_PRIORITY && site.priorities.has(p));
   if (priorities.length && f.hiddenPriorities.includes(NO_PRIORITY)) clauses.push(notIn("priority", priorities));
   return clauses.join(" AND ");
 }

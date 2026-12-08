@@ -58,6 +58,26 @@ function closingParen(s: string, open: number): number {
   return -1;
 }
 
+/** A JQL value list split on its commas outside quoted strings (a backslash escapes the next character). */
+function splitValues(list: string): string[] {
+  const values: string[] = [];
+  let current = "";
+  let quote = false;
+  let escaped = false;
+  for (const c of list) {
+    if (escaped) escaped = false;
+    else if (c === "\\") escaped = true;
+    else if (c === '"') quote = !quote;
+    else if (c === "," && !quote) {
+      values.push(current);
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  return [...values, current];
+}
+
 export function parseMockJql(jql: string): MockClause[] {
   const body = jql.replace(/\s+order\s+by\s+[\s\S]*$/i, "").trim();
   if (!body) return [];
@@ -77,8 +97,7 @@ export function parseMockJql(jql: string): MockClause[] {
     return {
       field,
       negate: op === "!=" || op === "not in",
-      values: list
-        .split(",")
+      values: splitValues(list)
         .map((v) => v.trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1").toLowerCase())
         .filter(Boolean),
     };

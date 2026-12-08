@@ -9,33 +9,42 @@ import { combineGitHubQuery } from "../github/query";
 import type { JiraSource } from "../JiraSource";
 import { combineJql } from "../jqlPresets";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
-import { narrowGitHub, narrowJql } from "../narrowQuery";
+import { narrowGitHub, narrowJql, type JiraNames } from "../narrowQuery";
 
 const hide = (patch: Partial<IssueFilters>): IssueFilters => ({ ...NO_ISSUE_FILTERS, ...patch });
+// A site that spells every name the tests hide as they do.
+const ANY_NAMES = { statuses: { has: (): boolean => true }, priorities: { has: (): boolean => true } } satisfies JiraNames;
 
 describe("narrowJql", () => {
   it("writes nothing for filters that hide nothing", () => {
-    expect(narrowJql(NO_ISSUE_FILTERS)).toBe("");
+    expect(narrowJql(NO_ISSUE_FILTERS, ANY_NAMES)).toBe("");
   });
 
-  it("leaves out hidden categories by id, statuses and types by name", () => {
-    expect(narrowJql(hide({ hiddenCategories: ["done", "unknown"], hiddenStatuses: ["In Review"], hiddenTypes: ["Epic", "Bug"] }))).toBe(
-      'statusCategory not in (3) AND status not in ("In Review") AND issuetype not in ("Epic", "Bug")',
-    );
+  it("leaves out hidden categories by id and statuses by name, leaving types to Domino", () => {
+    expect(
+      narrowJql(hide({ hiddenCategories: ["done", "unknown"], hiddenStatuses: ["In Review"], hiddenTypes: ["Epic", "Bug"] }), ANY_NAMES),
+    ).toBe('statusCategory not in (3) AND status not in ("In Review")');
+  });
+
+  it("names only the statuses and priorities the site spells the same way, as JQL ignores case and the filters don't", () => {
+    const names = { statuses: new Set(["In Review"]), priorities: new Set(["Low"]) };
+    expect(
+      narrowJql(hide({ hiddenStatuses: ["In review", "In Review", "Merged"], hiddenPriorities: ["low", "Low", NO_PRIORITY] }), names),
+    ).toBe('status not in ("In Review") AND priority not in ("Low")');
   });
 
   it("escapes quotes and backslashes in names", () => {
-    expect(narrowJql(hide({ hiddenStatuses: ['Say "hi"', "a\\b"] }))).toBe('status not in ("Say \\"hi\\"", "a\\\\b")');
+    expect(narrowJql(hide({ hiddenStatuses: ['Say "hi"', "a\\b"] }), ANY_NAMES)).toBe('status not in ("Say \\"hi\\"", "a\\\\b")');
   });
 
   it("leaves out priorities only when tickets with none are hidden too, as `not in` drops those", () => {
-    expect(narrowJql(hide({ hiddenPriorities: ["Low"] }))).toBe("");
-    expect(narrowJql(hide({ hiddenPriorities: ["Low", NO_PRIORITY] }))).toBe('priority not in ("Low")');
-    expect(narrowJql(hide({ hiddenPriorities: [NO_PRIORITY] }))).toBe("");
+    expect(narrowJql(hide({ hiddenPriorities: ["Low"] }), ANY_NAMES)).toBe("");
+    expect(narrowJql(hide({ hiddenPriorities: ["Low", NO_PRIORITY] }), ANY_NAMES)).toBe('priority not in ("Low")');
+    expect(narrowJql(hide({ hiddenPriorities: [NO_PRIORITY] }), ANY_NAMES)).toBe("");
   });
 
   it("leaves assignees to Domino", () => {
-    expect(narrowJql(hide({ hiddenAssignees: ["Ada", ""] }))).toBe("");
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada", ""] }), ANY_NAMES)).toBe("");
   });
 });
 
@@ -82,7 +91,7 @@ describe("narrowed searches keep everything the filters show", () => {
   it("on Jira", async () => {
     const site = getOrThrow(sites, "acme");
     const base = site.baseJql ?? "";
-    expect(await check(jira, "acme", base, (f) => combineJql(base, narrowJql(f)))).toBeGreaterThan(0);
+    expect(await check(jira, "acme", base, (f) => combineJql(base, narrowJql(f, ANY_NAMES)))).toBeGreaterThan(0);
   });
 
   it("keeps GitHub issues with a type of their own when Issue is hidden", async () => {

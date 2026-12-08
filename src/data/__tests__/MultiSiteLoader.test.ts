@@ -268,6 +268,21 @@ describe("MultiSiteLoader", () => {
     expect(open.length).toBeLessThan(28);
   });
 
+  it("asks a Jira site to leave out only the hidden statuses it spells the same way", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const named: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchStatuses: () => Promise.resolve([{ id: "3", name: "In Progress" }]),
+    });
+    const search = vi.spyOn(named, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenStatuses: ["In Progress", "in progress", "Merged"] };
+    await new MultiSiteLoader(named).load(
+      { mode: "jql", jql: "", narrow },
+      selected.filter((s) => s.id === "acme"),
+      sites,
+    );
+    expect(search.mock.calls[0]?.[1]).toBe('(project in (CORE, WEB)) AND (status not in ("In Progress"))');
+  });
+
   it("searches a site again without the filters' clauses when it rejects them, and filters what it finds", async () => {
     // As Jira answers a status or type it doesn't have (another site's, say): the whole search fails.
     const inner = new FixtureSource(mockSites, mockLinkTypes);
@@ -295,14 +310,27 @@ describe("MultiSiteLoader", () => {
       sites,
     );
     // At least what the search found, as the filters can't say what the rest would show.
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true, searchedWith: narrow });
   });
 
   it("asks each site to leave out what the filters hide, so a search cut short can come back complete", async () => {
+    // Without links, so what loads is just what the searches find.
     const inner = new FixtureSource(mockSites, mockLinkTypes);
-    const search = vi.spyOn(inner, "fetchByJql");
+    const unlinked: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: async (s: string, j: string, m?: number) => {
+        const res = await inner.fetchByJql(s, j, m);
+        return { ...res, issues: res.issues.map((i) => ({ ...i, fields: { ...i.fields, issuelinks: [] } })) };
+      },
+      fetchRemoteLinks: () => Promise.resolve([]),
+    });
+    const search = vi.spyOn(unlinked, "fetchByJql");
+    const limits = { maxNodes: 14, maxOverview: 14 };
+    // Unfiltered, Acme's 17 tickets cut its search short.
+    const all = await new MultiSiteLoader(unlinked, limits).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(all).toMatchObject({ kind: "overCap", counted: "matches", more: true });
+    search.mockClear();
     const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const, "inprogress" as const] };
-    const res = await new MultiSiteLoader(inner, { maxNodes: 30, maxOverview: 12 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
+    const res = await new MultiSiteLoader(unlinked, limits).load({ mode: "jql", jql: "", narrow }, selected, sites);
     expect(search.mock.calls.map((c) => c[1])).toEqual([
       "(project in (CORE, WEB)) AND (statusCategory not in (3, 4))",
       "(project in (PAY, CORE)) AND (statusCategory not in (3, 4))",

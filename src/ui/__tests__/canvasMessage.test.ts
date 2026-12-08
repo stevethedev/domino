@@ -64,6 +64,17 @@ describe("narrowingOf", () => {
     expect(narrowingOf({ counted: "nodes", count: 9, more: true }, undefined, hideDone, 2)).toEqual({ kind: "none" });
   });
 
+  it("can't count what a search the filters narrowed left out, once they show more than it did", () => {
+    const searched = { ...matches, searchedWith: { ...NO_ISSUE_FILTERS, hiddenCategories: ["inprogress" as const] } };
+    // In Progress was hidden from the search but shows now: the overview doesn't have those tickets.
+    expect(narrowingOf(searched, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    // Hiding at least what the search did, the overview has every ticket that could show.
+    expect(narrowingOf(searched, nodes, { ...NO_ISSUE_FILTERS, hiddenCategories: ["done", "inprogress"] }, 2)).toEqual({
+      kind: "fits",
+      count: 2,
+    });
+  });
+
   it("can't count a search that stopped short of its exact total, as GitHub's does at 1,000", () => {
     expect(narrowingOf({ ...matches, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
   });

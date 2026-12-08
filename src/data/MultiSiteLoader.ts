@@ -9,9 +9,9 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
-import { narrowGitHub, narrowJql } from "./narrowQuery";
+import { narrowGitHub, narrowJql, type JiraNames } from "./narrowQuery";
 import type { JiraSource, SearchResult } from "./JiraSource";
-import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
+import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData, RawStatusDef } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
 import { exampleKey, isTicketKey } from "./ticketKey";
 
@@ -37,6 +37,8 @@ export type OverCapCount = Readonly<{
   count: number;
   more: boolean;
   short?: true;
+  /** The issue filters the sites' searches left out what they could of: what the overview lacks. */
+  searchedWith?: IssueFilters;
   /** With `more`: about how many tickets the query matches, as the sites estimate it (when they could). */
   about?: number;
 }>;
@@ -145,9 +147,6 @@ export class MultiSiteLoader {
 }
 
 /** `query` with the clauses leaving out what the filters hide, in the site's kind of search. */
-const narrowQueryOf = (isGitHub: boolean, query: string, narrow: IssueFilters): string =>
-  isGitHub ? combineGitHubQuery(query, narrowGitHub(narrow)) : combineJql(query, narrowJql(narrow));
-
 class LoadRun {
   private readonly states = new Map<string, SiteState>();
   private readonly limits = new Map<string, LimitFunction>();
@@ -254,7 +253,12 @@ class LoadRun {
           return "no query";
         }
         // The site leaves out what it can of what the filters hide; `narrowed` drops the rest.
-        const narrowed = narrow && hasIssueFilters(narrow) ? narrowQueryOf(isGitHub, q, narrow) : q;
+        const narrowed =
+          !narrow || !hasIssueFilters(narrow)
+            ? q
+            : isGitHub
+              ? combineGitHubQuery(q, narrowGitHub(narrow))
+              : combineJql(q, narrowJql(narrow, await this.jiraNames(site.id)));
         const search = (query: string): Promise<SearchResult> =>
           this.call(site.id, () => this.source.fetchByJql(site.id, query, this.maxOverview + 1));
         let query = narrowed;
@@ -289,6 +293,7 @@ class LoadRun {
           count,
           more: more || searched.includes("failed"),
           ...(anyShort ? { short: true } : {}),
+          ...(filtering ? { searchedWith: narrow } : {}),
           ...(about === undefined ? {} : { about }),
         },
         await this.overviewOf(done),
@@ -540,6 +545,18 @@ class LoadRun {
       this.linkTypesLoaded.set(siteId, p);
     }
     return p;
+  }
+
+  /** The site's status and priority names, for the filters' search clauses: none it couldn't list. */
+  private async jiraNames(siteId: string): Promise<JiraNames> {
+    const [statuses] = await Promise.all([
+      this.call(siteId, () => this.source.fetchStatuses(siteId)).catch((): RawStatusDef[] => []),
+      this.ensurePriorities(siteId),
+    ]);
+    return {
+      statuses: new Set(statuses.map((s) => s.name)),
+      priorities: new Set(getOrThrow(this.states, siteId).priorities.map((p) => p.name)),
+    };
   }
 
   private ensurePriorities(siteId: string): Promise<void> {
