@@ -21,7 +21,8 @@ export type Scope =
   | { mode: "epic"; siteId: string; key: string }
   | { mode: "seed"; siteId: string; key: string; depth: number };
 
-export type SiteError = { siteId: string; message: string };
+/** A site that failed to load, or (`incomplete`) loaded fine but not everything its search matched. */
+export type SiteError = { siteId: string; message: string; incomplete?: true };
 
 /**
  * How far over the cap a scope is. `matches`: the query's tickets, counted by searching every site up to
@@ -133,6 +134,8 @@ class LoadRun {
   private readonly states = new Map<string, SiteState>();
   private readonly limits = new Map<string, LimitFunction>();
   private readonly errors = new Map<string, string>();
+  /** Sites in `errors` whose load succeeded, short of everything their search matched. */
+  private readonly incomplete = new Set<string>();
   private readonly linkTypesLoaded = new Map<string, Promise<void>>();
   private readonly prioritiesLoaded = new Map<string, Promise<void>>();
   private readonly reported = new Set<string>();
@@ -207,7 +210,9 @@ class LoadRun {
   }
 
   errorList(): SiteError[] {
-    return [...this.errors].map(([siteId, message]) => ({ siteId, message }));
+    return [...this.errors].map(([siteId, message]) =>
+      this.incomplete.has(siteId) ? { siteId, message, incomplete: true } : { siteId, message },
+    );
   }
 
   // ---- modes ---------------------------------------------------------------
@@ -220,22 +225,24 @@ class LoadRun {
    */
   private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
     const searched = await Promise.all(
-      [...this.states.values()].map(async ({ site }): Promise<{ siteId: string; found: RawIssue[]; total?: number } | null> => {
-        const isGitHub = siteKindOf(site) === "github";
-        const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
-        if (!q) {
-          const kind = isGitHub ? "GitHub search" : "JQL";
-          this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
-          return null;
-        }
-        let result: SearchResult = { issues: [] };
-        const ok = await this.guard(site.id, async () => {
-          result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
-        });
-        return ok ? { siteId: site.id, found: result.issues, total: result.total } : null;
-      }),
+      [...this.states.values()].map(
+        async ({ site }): Promise<{ siteId: string; found: RawIssue[]; total?: number } | "no query" | "failed"> => {
+          const isGitHub = siteKindOf(site) === "github";
+          const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
+          if (!q) {
+            const kind = isGitHub ? "GitHub search" : "JQL";
+            this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
+            return "no query";
+          }
+          let result: SearchResult = { issues: [] };
+          const ok = await this.guard(site.id, async () => {
+            result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
+          });
+          return ok ? { siteId: site.id, found: result.issues, total: result.total } : "failed";
+        },
+      ),
     );
-    const done = searched.filter((s) => s !== null);
+    const done = searched.filter((s) => typeof s === "object");
     // A site stopped short when GitHub's search (at most 1,000) returned fewer than its total, or Jira's
     // had more than maxOverview (which is at least maxNodes, so that site is over on its own).
     const sized = done.map(({ siteId, found, total }) => ({
@@ -251,16 +258,20 @@ class LoadRun {
     const more = sized.some((s) => s.short && s.total === undefined) || (anyShort && filtering);
     const kept = sized.map((s) => ({ ...s, found: more ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
-    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more }, await this.overviewOf(done));
+    // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
+    if (count > this.maxNodes || more)
+      throw new OverCap({ counted: "matches", count, more: more || searched.includes("failed") }, await this.overviewOf(done));
     try {
       await Promise.all(
         kept.map(async ({ siteId, found, returned, total, short }) => {
           const ok = await this.guard(siteId, () => this.addFull(siteId, found));
-          if (ok && short && total !== undefined && !this.errors.has(siteId))
+          if (ok && short && total !== undefined && !this.errors.has(siteId)) {
+            this.incomplete.add(siteId);
             this.errors.set(
               siteId,
               `The search returned only ${returned.toLocaleString()} of the ${total.toLocaleString()} tickets it matched: narrow the query to load them all`,
             );
+          }
           // JQL loads don't expand into other sites, so this site is done.
           if (ok) this.report(siteId, "loaded");
         }),
