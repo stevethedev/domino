@@ -1023,20 +1023,22 @@ function Shell(): ReactElement {
 
 /**
  * A button that loads with the Display filters: while the hidden assignees are looked up first, it
- * stays in place (and focusable) but does nothing, and says so once that takes a moment.
+ * stays in place (and focusable) but does nothing, and says so once that's `slow`. The canvas times
+ * that, so its message re-renders, and is announced, with the new label.
  */
 function NarrowButton({
   className,
   busy,
+  slow,
   onClick,
   children,
 }: {
   className: string;
   busy: boolean;
+  slow: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }): ReactElement {
-  const slow = useDelayed(busy, 200);
   return (
     <button
       type="button"
@@ -1074,6 +1076,7 @@ function CanvasMessage({
 }): ReactElement | null {
   const { load, selectedSites, graph } = domino;
   const said = useAnnounced<HTMLDivElement>();
+  const narrowingSlow = useDelayed(narrowingBusy, 200);
   let msg: React.ReactNode = null;
   if (selectedSites.length === 0 && domino.config) {
     const why = noSitesShown(domino.config.sites);
@@ -1112,7 +1115,7 @@ function CanvasMessage({
         {narrowing.kind === "fits" ? (
           <>
             With the Display filters, {narrowing.count.toLocaleString()} match.{" "}
-            <NarrowButton className="primary" busy={narrowingBusy} onClick={onLoadNarrowed}>
+            <NarrowButton className="primary" busy={narrowingBusy} slow={narrowingSlow} onClick={onLoadNarrowed}>
               Load these {narrowing.count.toLocaleString()}
             </NarrowButton>
           </>
@@ -1123,7 +1126,7 @@ function CanvasMessage({
         ) : narrowing.kind === "links" ? (
           <>
             Hide more with the Display filters and{" "}
-            <NarrowButton className="link-btn" busy={narrowingBusy} onClick={onLoadNarrowed}>
+            <NarrowButton className="link-btn" busy={narrowingBusy} slow={narrowingSlow} onClick={onLoadNarrowed}>
               load again
             </NarrowButton>
             , or {raise}.
@@ -1131,7 +1134,7 @@ function CanvasMessage({
         ) : narrowing.kind === "incomplete" ? (
           <>
             A site&apos;s search stopped short of all its matching tickets, so Domino can&apos;t count what the Display filters leave.{" "}
-            <NarrowButton className="link-btn" busy={narrowingBusy} onClick={onLoadNarrowed}>
+            <NarrowButton className="link-btn" busy={narrowingBusy} slow={narrowingSlow} onClick={onLoadNarrowed}>
               Search again with the filters
             </NarrowButton>
             , narrow the query, or {raise}.
