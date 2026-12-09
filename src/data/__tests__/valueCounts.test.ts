@@ -136,6 +136,18 @@ describe("countValues", () => {
     expect(await countValues(source, [searches[0]], sites, "category", ["unknown"])).toEqual({ unknown: { n: 0, exact: false } });
   });
 
+  it("doesn't count names that differ only in case exactly, as the sites match them in any case and the filters exactly", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    vi.spyOn(source, "countByJql").mockResolvedValue(5);
+    const searches = [{ siteId: "acme", query: "project = CORE" }];
+    for (const field of ["status", "type", "priority"] as const)
+      expect(await countValues(source, searches, sites, field, ["In Review", "In review", "Done"])).toEqual({
+        "In Review": { n: 0, exact: false },
+        "In review": { n: 0, exact: false },
+        Done: { n: 5, exact: true },
+      });
+  });
+
   it("keeps a search's counts, every filter's together, within one limit of requests at a time", async () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     let inFlight = 0;

@@ -173,6 +173,16 @@ export async function lookUpAssignees(
   };
 }
 
+/** The fields counted by name, which the sites match in any case. */
+const byName: ReadonlySet<CountField> = new Set(["status", "type", "priority"]);
+
+/** The values another value spells the same but for case. */
+function namesClashingInCase(values: readonly string[]): Set<string> {
+  const spellings = new Map<string, Set<string>>();
+  for (const v of values) spellings.set(v.toLowerCase(), (spellings.get(v.toLowerCase()) ?? new Set<string>()).add(v));
+  return new Set([...spellings.values()].flatMap((same) => (same.size > 1 ? [...same] : [])));
+}
+
 /**
  * How many tickets of the whole query each value covers, summed over the sites' searches (the
  * first MAX_COUNTED_VALUES values). Where a site can't count a value, or fails to, its `searched`
@@ -201,12 +211,14 @@ export async function countValues(
         )
       : { accounts, unsettled: {} };
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
+  const clashing = byName.has(field) ? namesClashingInCase(values) : new Set<string>();
   const tasks = counted.flatMap((value) =>
     searches.map(({ siteId, query }) => async (): Promise<number | null> => {
       const isGitHub = kindOf.get(siteId) === "github";
       const clause = valueClause(field, value, isGitHub, own(ids, siteId));
       if (clause === "none") return 0;
-      if (clause === null) return null;
+      // A clash: the sites would count both spellings for each, where the filters show each its own.
+      if (clause === null || clashing.has(value)) return null;
       try {
         return await source.countByJql(siteId, isGitHub ? combineGitHubQuery(query, clause.add) : combineJql(query, clause.add));
       } catch {
