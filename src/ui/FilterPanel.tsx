@@ -49,6 +49,10 @@ function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): 
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
 
+/** The sites' count of a value where they gave one (its own entry only); else what the tickets searched have. */
+export const shownCount = (counts: ValueCounts | undefined, value: string, searched: number | null): number | null =>
+  (counts && Object.hasOwn(counts, value) ? counts[value] : undefined) ?? searched;
+
 /** What a menu's counts are: the sites' for the whole query, where they gave one; else the tickets searched. */
 export function countNote(counts: ValueCounts | undefined, values: readonly string[], estimated: boolean): string {
   if (!counts) return "Counting on the sites…";
@@ -162,8 +166,7 @@ function FilterMenu({
           </p>
         )}
         {listed.map(([value, searchedCount]) => {
-          // The sites' count where they gave one; else what the tickets searched have.
-          const count = counting?.counts?.[value] ?? searchedCount;
+          const count = shownCount(counting?.counts, value, searchedCount);
           return (
             <label key={value} className="check">
               <input

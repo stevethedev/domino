@@ -95,6 +95,16 @@ export function countsAreEstimates(searches: readonly SiteSearch[], sites: reado
   return searches.some((s) => kindOf.get(s.siteId) !== "github");
 }
 
+/** The fields counted by name, which the sites match in any case. */
+const byName: ReadonlySet<CountField> = new Set(["status", "type", "priority"]);
+
+/** The values another value spells the same but for case. */
+function namesClashingInCase(values: readonly string[]): Set<string> {
+  const spellings = new Map<string, Set<string>>();
+  for (const v of values) spellings.set(v.toLowerCase(), (spellings.get(v.toLowerCase()) ?? new Set<string>()).add(v));
+  return new Set([...spellings.values()].flatMap((same) => (same.size > 1 ? [...same] : [])));
+}
+
 /**
  * How many tickets of the whole query each value covers, summed over the sites' searches (the
  * first MAX_COUNTED_VALUES values). A value some site can't count, or fails to, is null.
@@ -110,9 +120,12 @@ export async function countValues(
 ): Promise<ValueCounts> {
   const counted = values.slice(0, MAX_COUNTED_VALUES);
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
+  const clashing = byName.has(field) ? namesClashingInCase(values) : new Set<string>();
   const tasks = counted.flatMap((value) =>
     searches.map(({ siteId, query }) => async (): Promise<number | null> => {
       const isGitHub = kindOf.get(siteId) === "github";
+      // The sites would count both spellings for each, where the filters show each its own.
+      if (clashing.has(value)) return null;
       const clause = valueClause(field, value, isGitHub, accounts[siteId]);
       if (clause === "none") return 0;
       if (clause === null) return null;
