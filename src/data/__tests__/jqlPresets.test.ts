@@ -37,6 +37,12 @@ describe("mock JQL", () => {
     ]);
   });
 
+  it("splits a value list only on commas outside quotes", () => {
+    expect(parseMockJql('status not in ("Ready, waiting", "Say \\"a, b\\"", Done)')).toEqual([
+      { field: "status", negate: true, values: ["ready, waiting", 'say "a, b"', "done"] },
+    ]);
+  });
+
   it("matches issueLinkType by direction", () => {
     const acme = mockSites.acme.issues;
     const blocks = parseMockJql("issueLinkType = blocks");
@@ -78,6 +84,8 @@ describe("mock JQL", () => {
     // CORE-1 OR (a key it isn't AND a project it isn't in): CORE-1 matches the first branch alone.
     expect(matchesMockJql(core1, parseMockJql("key = CORE-1 OR key = CORE-2 AND project = NOPE"))).toBe(true);
     expect(matchesMockJql(core1, parseMockJql("(key = CORE-1 OR key = CORE-2) AND project = NOPE"))).toBe(false);
+    // Inside a group too: its OR isn't flattened into the AND around it.
+    expect(matchesMockJql(core1, parseMockJql("project = CORE AND (key = CORE-1 OR key = CORE-2 AND project = NOPE)"))).toBe(true);
   });
 
   it("rejects what it can't evaluate", () => {

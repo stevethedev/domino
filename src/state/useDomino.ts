@@ -204,6 +204,8 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
   // Bumped by every foreground load, so a background refresh started before it is discarded.
   const loadGeneration = useRef(0);
   const refreshInFlight = useRef(false);
+  // Bumped by a scope change a running refresh read too early for (new narrowAccounts): another follows it.
+  const scopeChangesDuringRefresh = useRef(0);
   // Scopes seen this session, for switching back instantly (checked against config before use).
   const remembered = useRef<ReadonlyMap<string, Shown>>(new Map());
   // When each scope was last written to the disk cache.
@@ -339,6 +341,7 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
     const scopeKey = scopeKeyOf(sites, sc);
     const stale = (): boolean => generation !== loadGeneration.current || scopeKey !== current.scopeKey;
     refreshInFlight.current = true;
+    const changesBefore = scopeChangesDuringRefresh.current;
     setBackground((b) => ({ ...b, refreshing: true }));
     try {
       const fresh = await loader.load(sc, sites, cfg.sites);
@@ -346,6 +349,8 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
       const now = Date.now();
       const { next, lagging } = withFresh(current, fresh, scopeKey, cfg, now);
       setLoad({ status: "done", ...next });
+      // Before the render, so a refresh that follows this one builds on what it showed.
+      latest.current = { ...latest.current, load: { status: "done", ...next } };
       setBackground((b) => ({ ...b, lastUpdated: now, lastAttempt: now, error: null, lagging }));
       keep(next, cfg, now, next.result !== current.result);
     } catch (e: unknown) {
@@ -354,7 +359,10 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
       refreshInFlight.current = false;
       setBackground((b) => ({ ...b, refreshing: false }));
     }
+    if (scopeChangesDuringRefresh.current !== changesBefore) await refreshRef.current();
   }, [loader, keep]);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
 
   // Keyed on the result shown, not the load state: a status change, a refresh that only re-dates
   // the sites, or identical data keeps the same graph.
@@ -442,8 +450,9 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
         setScope(next);
         // What the key leaves out (narrowAccounts) still changes the load: refresh() reads it before the render.
         latest.current = { ...latest.current, scope: next };
-        if (current.status === "done") void refresh();
-        else reload();
+        if (current.status !== "done") reload();
+        else if (refreshInFlight.current) scopeChangesDuringRefresh.current++;
+        else void refresh();
         return;
       }
       if (siteIds) setSelected([...siteIds]);
