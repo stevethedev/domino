@@ -204,8 +204,8 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
   // Bumped by every foreground load, so a background refresh started before it is discarded.
   const loadGeneration = useRef(0);
   const refreshInFlight = useRef(false);
-  // A scope change the running refresh read too early for (new narrowAccounts): another refresh follows it.
-  const refreshAgain = useRef(false);
+  // Bumped by a scope change a running refresh read too early for (new narrowAccounts): another follows it.
+  const scopeChangesDuringRefresh = useRef(0);
   // Scopes seen this session, for switching back instantly (checked against config before use).
   const remembered = useRef<ReadonlyMap<string, Shown>>(new Map());
   // When each scope was last written to the disk cache.
@@ -341,7 +341,7 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
     const scopeKey = scopeKeyOf(sites, sc);
     const stale = (): boolean => generation !== loadGeneration.current || scopeKey !== current.scopeKey;
     refreshInFlight.current = true;
-    refreshAgain.current = false; // this refresh reads the latest scope
+    const changesBefore = scopeChangesDuringRefresh.current;
     setBackground((b) => ({ ...b, refreshing: true }));
     try {
       const fresh = await loader.load(sc, sites, cfg.sites);
@@ -359,10 +359,7 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
       refreshInFlight.current = false;
       setBackground((b) => ({ ...b, refreshing: false }));
     }
-    if (refreshAgain.current) {
-      refreshAgain.current = false;
-      await refreshRef.current();
-    }
+    if (scopeChangesDuringRefresh.current !== changesBefore) await refreshRef.current();
   }, [loader, keep]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
@@ -454,7 +451,7 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
         // What the key leaves out (narrowAccounts) still changes the load: refresh() reads it before the render.
         latest.current = { ...latest.current, scope: next };
         if (current.status !== "done") reload();
-        else if (refreshInFlight.current) refreshAgain.current = true;
+        else if (refreshInFlight.current) scopeChangesDuringRefresh.current++;
         else void refresh();
         return;
       }
