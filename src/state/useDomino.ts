@@ -341,6 +341,7 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
     const scopeKey = scopeKeyOf(sites, sc);
     const stale = (): boolean => generation !== loadGeneration.current || scopeKey !== current.scopeKey;
     refreshInFlight.current = true;
+    refreshAgain.current = false; // this refresh reads the latest scope
     setBackground((b) => ({ ...b, refreshing: true }));
     try {
       const fresh = await loader.load(sc, sites, cfg.sites);
@@ -348,6 +349,8 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
       const now = Date.now();
       const { next, lagging } = withFresh(current, fresh, scopeKey, cfg, now);
       setLoad({ status: "done", ...next });
+      // Before the render, so a refresh that follows this one builds on what it showed.
+      latest.current = { ...latest.current, load: { status: "done", ...next } };
       setBackground((b) => ({ ...b, lastUpdated: now, lastAttempt: now, error: null, lagging }));
       keep(next, cfg, now, next.result !== current.result);
     } catch (e: unknown) {
