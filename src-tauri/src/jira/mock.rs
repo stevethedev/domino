@@ -150,14 +150,15 @@ fn split_top_level(s: &str, word: &[u8]) -> Vec<String> {
     parts
 }
 
-/// Splits on AND at paren depth 0, outside quotes; nested groups are flattened.
+/// Splits on AND at paren depth 0, outside quotes; nested groups without an OR of their own are flattened.
 fn split_top_level_and(input: &str) -> Vec<String> {
     let normalized = input.split_whitespace().collect::<Vec<_>>().join(" ");
     split_top_level(unwrap_parens(&normalized), b" and ")
         .into_iter()
         .flat_map(|p| {
             let t = p.trim();
-            if t.starts_with('(') && closing_paren(t, 0) == Some(t.len() - 1) {
+            let group = t.starts_with('(') && closing_paren(t, 0) == Some(t.len() - 1);
+            if group && split_top_level(unwrap_parens(t), b" or ").len() == 1 {
                 split_top_level_and(t)
             } else {
                 vec![t.to_owned()]
@@ -184,7 +185,7 @@ fn parse_and(body: &str) -> JiraResult<Vec<Clause>> {
     split_top_level_and(body)
         .into_iter()
         .map(|raw| {
-            let options = split_top_level(&raw, b" or ");
+            let options = split_top_level(unwrap_parens(&raw), b" or ");
             if options.len() > 1 {
                 return options.iter().map(|o| parse_and(o)).collect::<JiraResult<Vec<_>>>().map(Clause::Any);
             }
@@ -455,6 +456,8 @@ mod tests {
         let m = |jql: &str| matches(&core1, &parse_jql(jql).unwrap());
         assert!(m("key = CORE-1 OR key = CORE-2 AND project = NOPE"));
         assert!(!m("(key = CORE-1 OR key = CORE-2) AND project = NOPE"));
+        // Inside a group too: its OR isn't flattened into the AND around it.
+        assert!(m("project = CORE AND (key = CORE-1 OR key = CORE-2 AND project = NOPE)"));
     }
 
     #[tokio::test]

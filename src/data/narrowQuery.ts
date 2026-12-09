@@ -45,7 +45,9 @@ export function narrowJql(f: IssueFilters, site: JiraNames, accounts: AssigneeAc
 }
 
 function assigneeClause(f: IssueFilters, accounts: AssigneeAccounts): string {
-  const ids = [...new Set(f.hiddenAssignees.flatMap((name) => (name === UNASSIGNED ? [] : (accounts[name] ?? []))))];
+  const ids = [
+    ...new Set(f.hiddenAssignees.flatMap((name) => (name === UNASSIGNED || !Object.hasOwn(accounts, name) ? [] : (accounts[name] ?? [])))),
+  ];
   const unassignedHidden = f.hiddenAssignees.includes(UNASSIGNED);
   if (ids.length === 0) return unassignedHidden ? "assignee is not EMPTY" : "";
   const named = notIn("assignee", ids);

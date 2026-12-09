@@ -84,6 +84,8 @@ describe("mock JQL", () => {
     // CORE-1 OR (a key it isn't AND a project it isn't in): CORE-1 matches the first branch alone.
     expect(matchesMockJql(core1, parseMockJql("key = CORE-1 OR key = CORE-2 AND project = NOPE"))).toBe(true);
     expect(matchesMockJql(core1, parseMockJql("(key = CORE-1 OR key = CORE-2) AND project = NOPE"))).toBe(false);
+    // Inside a group too: its OR isn't flattened into the AND around it.
+    expect(matchesMockJql(core1, parseMockJql("project = CORE AND (key = CORE-1 OR key = CORE-2 AND project = NOPE)"))).toBe(true);
   });
 
   it("rejects what it can't evaluate", () => {

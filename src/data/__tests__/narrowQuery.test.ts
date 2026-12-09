@@ -55,6 +55,10 @@ describe("narrowJql", () => {
     expect(narrowJql(hide({ hiddenAssignees: [UNASSIGNED] }), ANY_NAMES)).toBe("assignee is not EMPTY");
   });
 
+  it("reads only a site's own names, so one like constructor without ids is left to Domino", () => {
+    expect(narrowJql(hide({ hiddenAssignees: ["constructor", "toString"] }), ANY_NAMES, {})).toBe("");
+  });
+
   it("leaves a hidden assignee without known account ids to Domino", () => {
     expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }), ANY_NAMES)).toBe("");
     expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Cy"] }), ANY_NAMES, { Ada: ["acc-ada"] })).toBe(

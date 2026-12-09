@@ -265,7 +265,10 @@ class LoadRun {
             ? q
             : isGitHub
               ? combineGitHubQuery(q, narrowGitHub(narrow))
-              : combineJql(q, narrowJql(narrow, await this.jiraNames(site.id), accounts[site.id]));
+              : combineJql(
+                  q,
+                  narrowJql(narrow, await this.jiraNames(site.id), Object.hasOwn(accounts, site.id) ? accounts[site.id] : undefined),
+                );
         const search = (query: string): Promise<SearchResult> =>
           this.call(site.id, () => this.source.fetchByJql(site.id, query, this.maxOverview + 1));
         let query = narrowed;

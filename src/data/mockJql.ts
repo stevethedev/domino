@@ -55,7 +55,7 @@ function unwrapped(input: string): string {
   return s;
 }
 
-/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
+/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups without an OR of their own. */
 export function splitTopLevelAnd(input: string): string[] {
   const s = unwrapped(input);
   const parts: string[] = [];
@@ -76,7 +76,8 @@ export function splitTopLevelAnd(input: string): string[] {
   parts.push(s.slice(start));
   return parts.flatMap((p) => {
     const t = p.trim();
-    return t.startsWith("(") && closingParen(t, 0) === t.length - 1 ? splitTopLevelAnd(t) : [t];
+    const group = t.startsWith("(") && closingParen(t, 0) === t.length - 1;
+    return group && splitTopLevelOr(unwrapped(t)).length === 1 ? splitTopLevelAnd(t) : [t];
   });
 }
 
@@ -121,7 +122,7 @@ function parseAnd(body: string): MockClause[] {
   const branches = splitTopLevelOr(unwrapped(body));
   if (branches.length > 1) return [{ field: "any", options: branches.map(parseAnd) }];
   return splitTopLevelAnd(body).map((raw) => {
-    const options = splitTopLevelOr(raw);
+    const options = splitTopLevelOr(unwrapped(raw));
     return options.length > 1 ? { field: "any", options: options.map(parseAnd) } : parseClause(raw);
   });
 }
