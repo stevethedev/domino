@@ -124,11 +124,10 @@ export async function countValues(
   const tasks = counted.flatMap((value) =>
     searches.map(({ siteId, query }) => async (): Promise<number | null> => {
       const isGitHub = kindOf.get(siteId) === "github";
-      // The sites would count both spellings for each, where the filters show each its own.
-      if (clashing.has(value)) return null;
       const clause = valueClause(field, value, isGitHub, accounts[siteId]);
       if (clause === "none") return 0;
-      if (clause === null) return null;
+      // A clash: the sites would count both spellings for each, where the filters show each its own.
+      if (clause === null || clashing.has(value)) return null;
       try {
         return await source.countByJql(siteId, isGitHub ? combineGitHubQuery(query, clause.add) : combineJql(query, clause.add));
       } catch {
