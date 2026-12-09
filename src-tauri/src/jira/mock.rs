@@ -150,14 +150,15 @@ fn split_top_level(s: &str, word: &[u8]) -> Vec<String> {
     parts
 }
 
-/// Splits on AND at paren depth 0, outside quotes; nested groups are flattened.
+/// Splits on AND at paren depth 0, outside quotes; nested groups without an OR of their own are flattened.
 fn split_top_level_and(input: &str) -> Vec<String> {
     let normalized = input.split_whitespace().collect::<Vec<_>>().join(" ");
     split_top_level(unwrap_parens(&normalized), b" and ")
         .into_iter()
         .flat_map(|p| {
             let t = p.trim();
-            if t.starts_with('(') && closing_paren(t, 0) == Some(t.len() - 1) {
+            let group = t.starts_with('(') && closing_paren(t, 0) == Some(t.len() - 1);
+            if group && split_top_level(unwrap_parens(t), b" or ").len() == 1 {
                 split_top_level_and(t)
             } else {
                 vec![t.to_owned()]
@@ -184,7 +185,7 @@ fn parse_and(body: &str) -> JiraResult<Vec<Clause>> {
     split_top_level_and(body)
         .into_iter()
         .map(|raw| {
-            let options = split_top_level(&raw, b" or ");
+            let options = split_top_level(unwrap_parens(&raw), b" or ");
             if options.len() > 1 {
                 return options.iter().map(|o| parse_and(o)).collect::<JiraResult<Vec<_>>>().map(Clause::Any);
             }
@@ -237,8 +238,31 @@ fn parse_clause(raw: &str) -> JiraResult<Clause> {
         return Err(unsupported());
     };
     let list = list.strip_prefix('(').and_then(|l| l.strip_suffix(')')).unwrap_or(list);
-    let values = list.split(',').map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
+    let values = split_values(list).into_iter().map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
     Ok(Clause::Match { field, negate, values })
+}
+
+/// A JQL value list split on its commas outside quoted strings (a backslash escapes the next character).
+fn split_values(list: &str) -> Vec<&str> {
+    let (mut quote, mut escaped, mut start) = (false, false, 0_usize);
+    let mut values = Vec::new();
+    for (i, c) in list.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '"' => quote = !quote,
+            ',' if !quote => {
+                values.push(list.get(start..i).unwrap_or_default());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    values.push(list.get(start..).unwrap_or_default());
+    values
 }
 
 /// A JQL value without its quotes and backslash escapes (`"In \"Review\""` is `In "Review"`).
@@ -405,6 +429,14 @@ mod tests {
             parse_jql(r#"status not in ("In \"Review\"", Done)"#).unwrap(),
             vec![Clause::Match { field: Field::Status, negate: true, values: vec![r#"in "review""#.into(), "done".into()] }]
         );
+        assert_eq!(
+            parse_jql(r#"status in ("Ready, waiting", "Say \"a, b\"", Done)"#).unwrap(),
+            vec![Clause::Match {
+                field: Field::Status,
+                negate: false,
+                values: vec!["ready, waiting".into(), r#"say "a, b""#.into(), "done".into()]
+            }]
+        );
         parse_jql("labels = x").unwrap_err();
         parse_jql("assignee is someone").unwrap_err();
     }
@@ -439,6 +471,8 @@ mod tests {
         let m = |jql: &str| matches(&core1, &parse_jql(jql).unwrap());
         assert!(m("key = CORE-1 OR key = CORE-2 AND project = NOPE"));
         assert!(!m("(key = CORE-1 OR key = CORE-2) AND project = NOPE"));
+        // Inside a group too: its OR isn't flattened into the AND around it.
+        assert!(m("project = CORE AND (key = CORE-1 OR key = CORE-2 AND project = NOPE)"));
     }
 
     #[tokio::test]

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { ValueCount } from "../../data/valueCounts";
 import type { GraphNode, Priority, StatusCategory } from "../../graph/types";
-import { byPriority, byStatus, valueCount } from "../FilterPanel";
+import { byPriority, byStatus, countNote, valueCount } from "../FilterPanel";
 
 const node = (key: string, priority?: Priority): GraphNode => ({
   uid: `a:${key}`,
@@ -124,5 +125,57 @@ describe("valueCount", () => {
   it("is none where no ticket counted has the value", () => {
     expect(valueCount(undefined, "Done", null)).toBeNull();
     expect(valueCount({ Done: { n: 0, exact: false } }, "Done", null)).toBeNull();
+  });
+});
+
+describe("countNote", () => {
+  const exact = (n: number): ValueCount => ({ n, exact: true });
+  const partial = (n: number): ValueCount => ({ n, exact: false });
+
+  it("says the counts are still coming while they are", () => {
+    expect(countNote(undefined, [["a", 1]], false)).toBe("Counting on the sites…");
+  });
+
+  it("says the whole query was counted when every value has every site's count", () => {
+    expect(
+      countNote(
+        { a: exact(3), b: exact(0) },
+        [
+          ["a", 1],
+          ["b", null],
+        ],
+        false,
+      ),
+    ).toBe("Counted on the sites, for the whole query");
+    expect(countNote({ a: exact(3) }, [["a", 1]], true)).toBe("Estimated on the sites, for the whole query");
+  });
+
+  it("says the counts marked + are lower bounds when some are", () => {
+    // b: a site couldn't count it; c: past the values counted.
+    expect(
+      countNote(
+        { a: exact(3), b: partial(2) },
+        [
+          ["a", 1],
+          ["b", 1],
+          ["c", 1],
+        ],
+        false,
+      ),
+    ).toBe("Counted on the sites, for the whole query; those marked + are at least that many");
+  });
+
+  it("doesn't say the whole query was counted when no value was", () => {
+    // GitHub's assignees: a site can't count any of them.
+    expect(
+      countNote(
+        { a: partial(0), b: partial(0) },
+        [
+          ["a", 2],
+          ["b", 1],
+        ],
+        false,
+      ),
+    ).toBe("The sites couldn't count these on the whole query: each is at least that many");
   });
 });

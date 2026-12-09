@@ -45,6 +45,17 @@ export function valueCount(siteCounts: ValueCounts | undefined, value: string, s
   return n === 0 && searched === null ? null : { n, atLeast: siteCounts !== undefined };
 }
 
+/** What a menu's counts are: the sites' for the whole query, where they gave one; else at least that many. */
+export function countNote(counts: ValueCounts | undefined, listed: readonly Option[], estimated: boolean): string {
+  if (!counts) return "Counting on the sites…";
+  const marked = listed.filter(([v, n]) => valueCount(counts, v, n)?.atLeast).length;
+  const wholeQuery = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
+  if (marked === 0) return wholeQuery;
+  return marked === listed.length
+    ? "The sites couldn't count these on the whole query: each is at least that many"
+    : `${wholeQuery}; those marked + are at least that many`;
+}
+
 const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
 const countTitle = (c: ShownCount): string | undefined =>
   c === null
@@ -166,11 +177,7 @@ function FilterMenu({
         <legend className="sr-only">{label} to show</legend>
         {counting && opened && (
           <p className="muted small filter-menu-note" role="status">
-            {counting.counts
-              ? `${counting.estimated ? "Estimated" : "Counted"} on the sites, for the whole query${
-                  listed.some(([v, n]) => valueCount(counting.counts, v, n)?.atLeast) ? "; those marked + are at least that many" : ""
-                }`
-              : "Counting on the sites…"}
+            {countNote(counting.counts, listed, counting.estimated)}
           </p>
         )}
         {listed.map(([value, searchedCount]) => {
