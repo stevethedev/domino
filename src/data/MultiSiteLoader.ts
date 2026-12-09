@@ -319,7 +319,7 @@ class LoadRun {
           ...(about === undefined ? {} : { about }),
         },
         await this.overviewOf(done),
-        more ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
+        more || anyShort ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
       );
     }
     try {

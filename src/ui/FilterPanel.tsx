@@ -53,6 +53,17 @@ function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): 
  * Priority options in the sites' own order, most severe first (by a name's highest rank on any
  * site), then any whose order didn't load by how common they are, then issues with no priority.
  */
+/** What a menu's counts are: the sites' for the whole query, where they gave one; else the tickets searched. */
+export function countNote(counts: ValueCounts | undefined, values: readonly string[], estimated: boolean): string {
+  if (!counts) return "Counting on the sites…";
+  const counted = values.filter((v) => typeof counts[v] === "number").length;
+  const sites = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
+  if (counted === values.length) return sites;
+  return counted === 0
+    ? "Counted from the tickets searched: the sites couldn't count these"
+    : `${sites}, where they could; the rest from the tickets searched`;
+}
+
 export function byPriority(issues: readonly GraphNode[], more: ServerFilterValues["priorities"] = []): Option[] {
   const ranks = new Map<string, number>();
   const rank = (name: string, r: number): void => {
@@ -143,9 +154,11 @@ function FilterMenu({
         <legend className="sr-only">{label} to show</legend>
         {counting && opened && (
           <p className="muted small filter-menu-note" role="status">
-            {counting.counts
-              ? `${counting.estimated ? "Estimated" : "Counted"} on the sites, for the whole query`
-              : "Counting on the sites…"}
+            {countNote(
+              counting.counts,
+              listed.map(([v]) => v),
+              counting.estimated,
+            )}
           </p>
         )}
         {listed.map(([value, searchedCount]) => {

@@ -34,20 +34,31 @@ export function useValueCounts(
   useEffect(() => {
     latest.current = { source, sites, accounts };
   });
+  // The search counts are for now: a count still queued or coming in for any other is dropped.
+  const current = useRef(searches);
+  useEffect(() => {
+    current.current = searches;
+    return (): void => {
+      current.current = undefined;
+    };
+  }, [searches]);
   // One limit for all of a search's counts; a count that starts after a new search is skipped.
   const limit = useMemo(() => countLimit(), [searches]);
   const request = useCallback(
     (field: CountField, values: readonly string[]): void => {
       if (!searches) return;
       // A new search starts over here, not in an effect: a menu's effect can ask before this hook's runs.
-      if (asked.current.for !== searches) asked.current = { for: searches, fields: new Set() };
+      if (asked.current.for !== searches) {
+        asked.current = { for: searches, fields: new Set() };
+        current.current = searches;
+      }
       if (asked.current.fields.has(field)) return;
       asked.current.fields.add(field);
       const { source: src, sites: s, accounts: a } = latest.current;
       const run = (count: () => Promise<number | null>): Promise<number | null> =>
-        limit(() => (asked.current.for === searches ? count() : Promise.resolve(null)));
+        limit(() => (current.current === searches ? count() : Promise.resolve(null)));
       void countValues(src, searches, s, field, values, a, run).then((result) => {
-        if (asked.current.for !== searches) return; // a newer search started over
+        if (current.current !== searches) return; // the search changed, or the counter went away
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
       });
     },

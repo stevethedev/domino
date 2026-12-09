@@ -177,6 +177,17 @@ describe("MultiSiteLoader", () => {
       expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false, short: true });
     });
 
+    it("says what each site was asked, so the filters can count the values it didn't return", async () => {
+      const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({
+        kind: "overCap",
+        searches: [
+          { siteId: "acme", query: "project in (CORE, WEB)" },
+          { siteId: "partner", query: "project in (PAY, CORE)" },
+        ],
+      });
+    });
+
     it("loads what it returned when the total fits, saying the site's tickets are incomplete", async () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
       if (res.kind !== "ok") throw new Error("expected ok");
