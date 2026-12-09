@@ -116,6 +116,7 @@ describe("valueCount", () => {
   it("marks the tickets searched's count as a lower bound for a value the sites didn't count", () => {
     expect(valueCount({ Other: { n: 4, exact: true } }, "Done", 3)).toEqual({ n: 3, atLeast: true });
     expect(valueCount({}, "constructor", 2)).toEqual({ n: 2, atLeast: true });
+    expect(valueCount({}, "__proto__", 2)).toEqual({ n: 2, atLeast: true });
   });
 
   it("shows the tickets searched's count plainly until the sites have counted", () => {
