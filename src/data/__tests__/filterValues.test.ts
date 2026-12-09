@@ -137,4 +137,10 @@ describe("projectsNamedIn", () => {
   it("skips what isn't a key, and other fields that end in project", () => {
     expect(projectsNamedIn('project in ("My Project", 12) AND parentProject = CORE AND project not in (X)')).toEqual([]);
   });
+
+  it("skips a project clause inside a quoted value, in either quotes, escapes included", () => {
+    expect(projectsNamedIn('summary ~ "project = CORE" AND project = WEB')).toEqual(["WEB"]);
+    expect(projectsNamedIn("text ~ 'a \\' project in (OPS)' AND project in ('PAY')")).toEqual(["PAY"]);
+    expect(projectsNamedIn('summary ~ "say \\"project = OPS\\"" AND project = "CORE"')).toEqual(["CORE"]);
+  });
 });

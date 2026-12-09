@@ -314,9 +314,11 @@ function Shell(): ReactElement {
         : {},
     [cutShort, domino.config],
   );
+  // Counting waits for the values the sites list: a menu counts once per search, so values that
+  // came in later would go uncounted.
   const valueCounter = useValueCounts(
     jiraSource,
-    cutShort && overCap?.searches,
+    serverValues && cutShort && overCap?.searches,
     domino.config?.sites ?? NO_SITES,
     countAccounts,
     cutShort?.nodes ?? NO_NODES,
