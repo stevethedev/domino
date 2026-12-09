@@ -174,16 +174,29 @@ describe("MultiSiteLoader", () => {
       });
     };
 
-    it("counts the site by its total, so the query is over the limit", async () => {
+    it("counts the site by its total, so the query is over the limit, and says its search stopped short", async () => {
       const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
-      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false });
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false, short: true });
+    });
+
+    it("says what each site was asked, so the filters can count the values it didn't return", async () => {
+      const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({
+        kind: "overCap",
+        searches: [
+          { siteId: "acme", query: "project in (CORE, WEB)" },
+          { siteId: "partner", query: "project in (PAY, CORE)" },
+        ],
+      });
     });
 
     it("loads what it returned when the total fits, saying the site's tickets are incomplete", async () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
       if (res.kind !== "ok") throw new Error("expected ok");
       expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
-      expect(res.errors).toEqual([{ siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown }]);
+      expect(res.errors).toEqual([
+        { siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown, incomplete: true },
+      ]);
     });
 
     it("can't narrow it, though its total fits, as the filters would see only what it returned", async () => {
@@ -191,6 +204,41 @@ describe("MultiSiteLoader", () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
       expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
     });
+  });
+
+  it("keeps every ticket a complete search found in the overview, so the filters count what narrowing loads", async () => {
+    // Partner's search finds all 11 tickets (one more than the overview limit) and says that's all it matched.
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const complete: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: async (s: string, j: string, m?: number) => {
+        const res = await inner.fetchByJql(s, j, m);
+        return s === "partner" ? { issues: res.issues, total: res.issues.length } : res;
+      },
+    });
+    const partner = selected.filter((s) => s.id === "partner");
+    const res = await new MultiSiteLoader(complete, { maxNodes: 10, maxOverview: 10 }).load({ mode: "jql", jql: "" }, partner, sites);
+    if (res.kind !== "overCap") throw new Error("expected overCap");
+    expect(res).toMatchObject({ count: 11, more: false });
+    expect(res.overview?.map((d) => d.issues.length)).toEqual([11]);
+  });
+
+  it("counts a query over the cap as more than the sites that answered when another site's search fails", async () => {
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"])), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: true, errors: [{ siteId: "partner" }] });
+  });
+
+  it("counts a query over the cap exactly when another site has no query to run", async () => {
+    const noFilter = selected.map((s) => (s.id === "partner" ? { ...s, baseJql: undefined } : s));
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      noFilter,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: false, errors: [{ siteId: "partner" }] });
   });
 
   it("never searches less than a load can show", async () => {
@@ -235,6 +283,34 @@ describe("MultiSiteLoader", () => {
     expect(open.length).toBeLessThan(28);
   });
 
+  it("asks a Jira site to leave out only the hidden statuses it spells the same way", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const named: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchStatuses: () => Promise.resolve([{ id: "3", name: "In Progress" }]),
+    });
+    const search = vi.spyOn(named, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenStatuses: ["In Progress", "in progress", "Merged"] };
+    await new MultiSiteLoader(named).load(
+      { mode: "jql", jql: "", narrow },
+      selected.filter((s) => s.id === "acme"),
+      sites,
+    );
+    expect(search.mock.calls[0]?.[1]).toBe('(project in (CORE, WEB)) AND (status not in ("In Progress"))');
+  });
+
+  it("names no status in a Jira site's search when the site can't list its statuses, and still loads", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const unlisted: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchStatuses: () => Promise.reject(new Error("403")),
+    });
+    const search = vi.spyOn(unlisted, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenStatuses: ["In Progress"] };
+    const acme = selected.filter((s) => s.id === "acme");
+    const res = await new MultiSiteLoader(unlisted).load({ mode: "jql", jql: "", narrow }, acme, sites);
+    expect(search.mock.calls[0]?.[1]).toBe("project in (CORE, WEB)");
+    expect(res).toMatchObject({ kind: "ok", errors: [] });
+  });
+
   it("searches a site again without the filters' clauses when it rejects them, and filters what it finds", async () => {
     // As Jira answers a status or type it doesn't have (another site's, say): the whole search fails.
     const inner = new FixtureSource(mockSites, mockLinkTypes);
@@ -262,14 +338,27 @@ describe("MultiSiteLoader", () => {
       sites,
     );
     // At least what the search found, as the filters can't say what the rest would show.
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true, searchedWith: narrow });
   });
 
   it("asks each site to leave out what the filters hide, so a search cut short can come back complete", async () => {
+    // Without links, so what loads is just what the searches find.
     const inner = new FixtureSource(mockSites, mockLinkTypes);
-    const search = vi.spyOn(inner, "fetchByJql");
+    const unlinked: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: async (s: string, j: string, m?: number) => {
+        const res = await inner.fetchByJql(s, j, m);
+        return { ...res, issues: res.issues.map((i) => ({ ...i, fields: { ...i.fields, issuelinks: [] } })) };
+      },
+      fetchRemoteLinks: () => Promise.resolve([]),
+    });
+    const search = vi.spyOn(unlinked, "fetchByJql");
+    const limits = { maxNodes: 14, maxOverview: 14 };
+    // Unfiltered, Acme's 17 tickets cut its search short.
+    const all = await new MultiSiteLoader(unlinked, limits).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(all).toMatchObject({ kind: "overCap", counted: "matches", more: true });
+    search.mockClear();
     const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const, "inprogress" as const] };
-    const res = await new MultiSiteLoader(inner, { maxNodes: 30, maxOverview: 12 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
+    const res = await new MultiSiteLoader(unlinked, limits).load({ mode: "jql", jql: "", narrow }, selected, sites);
     expect(search.mock.calls.map((c) => c[1])).toEqual([
       "(project in (CORE, WEB)) AND (statusCategory not in (3, 4))",
       "(project in (PAY, CORE)) AND (statusCategory not in (3, 4))",

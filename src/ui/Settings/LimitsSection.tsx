@@ -72,6 +72,8 @@ export function LimitsSection({
         max={max}
         step={1}
         value={draft[name]}
+        // Read-only, not disabled, while saving: keeps focus, and the save can't overwrite newer typing.
+        readOnly={status.kind === "saving"}
         aria-invalid={!!errors[name]}
         aria-describedby={`${id}-${name}-hint`}
         onChange={(e) => {

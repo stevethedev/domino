@@ -45,13 +45,28 @@ export function valueCount(siteCounts: ValueCounts | undefined, value: string, s
   return n === 0 && searched === null ? null : { n, atLeast: siteCounts !== undefined };
 }
 
+/** What a menu's counts are: the sites' for the whole query, where they gave one; else at least that many. */
+export function countNote(counts: ValueCounts | undefined, listed: readonly Option[], estimated: boolean): string {
+  if (!counts) return "Counting on the sites…";
+  const marked = listed.filter(([v, n]) => valueCount(counts, v, n)?.atLeast).length;
+  const wholeQuery = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
+  if (marked === 0) return wholeQuery;
+  // An estimate in a + count's sum can be over, so it's no sure lower bound.
+  const atLeast = estimated ? "about at least that many" : "at least that many";
+  return marked === listed.length
+    ? `The sites couldn't count these on the whole query: each is ${atLeast}`
+    : `${wholeQuery}; those marked + are ${atLeast}`;
+}
+
 const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
-const countTitle = (c: ShownCount): string | undefined =>
+export const countTitle = (c: ShownCount, estimated: boolean): string | undefined =>
   c === null
     ? "None of the tickets counted"
-    : c.atLeast
-      ? "At least this many: a site couldn't count it, so its tickets searched stand in, and the whole query may have more"
-      : undefined;
+    : !c.atLeast
+      ? undefined
+      : estimated
+        ? "About at least this many: a site couldn't count it, so its tickets searched stand in, and the other sites' counts are their estimates"
+        : "At least this many: a site couldn't count it, so its tickets searched stand in, and the whole query may have more";
 
 /** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
 type Option = [value: string, count: number | null];
@@ -166,11 +181,7 @@ function FilterMenu({
         <legend className="sr-only">{label} to show</legend>
         {counting && opened && (
           <p className="muted small filter-menu-note" role="status">
-            {counting.counts
-              ? `${counting.estimated ? "Estimated" : "Counted"} on the sites, for the whole query${
-                  listed.some(([v, n]) => valueCount(counting.counts, v, n)?.atLeast) ? "; those marked + are at least that many" : ""
-                }`
-              : "Counting on the sites…"}
+            {countNote(counting.counts, listed, counting.estimated)}
           </p>
         )}
         {listed.map(([value, searchedCount]) => {
@@ -185,7 +196,7 @@ function FilterMenu({
                 }}
               />
               <span className="filter-menu-value">{display(value)}</span>
-              <span className="muted small" title={countTitle(count)}>
+              <span className="muted small" title={countTitle(count, counting?.estimated ?? false)}>
                 {countText(count)}
               </span>
             </label>
@@ -196,9 +207,9 @@ function FilterMenu({
   );
 }
 
-function CategoryCount({ count }: { count: ShownCount }): ReactElement {
+function CategoryCount({ count, estimated }: { count: ShownCount; estimated: boolean }): ReactElement {
   return (
-    <span className="status-toggle-count" title={countTitle(count)}>
+    <span className="status-toggle-count" title={countTitle(count, estimated)}>
       {countText(count)}
     </span>
   );
@@ -332,7 +343,10 @@ export function FilterPanel({
         <p className="hint">
           Counted from the {issues.length} tickets searched{valueCounter ? ", until a menu's values are counted on the sites" : ""}. Values
           marked – are on the sites, but none of those tickets have them
-          {valueCounter ? "; a count marked + is from those tickets only, so there may be more" : ""}.
+          {valueCounter
+            ? `; a count marked + is ${valueCounter.estimated ? "about " : ""}at least that many, as a site couldn't count it and its tickets searched stand in`
+            : ""}
+          .
         </p>
       )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
@@ -347,7 +361,10 @@ export function FilterPanel({
             }}
           >
             {CATEGORY_LABEL[c]}{" "}
-            <CategoryCount count={valueCount(categoryCounts, c, byCategory.get(c) ?? (serverCategories.has(c) ? null : 0))} />
+            <CategoryCount
+              count={valueCount(categoryCounts, c, byCategory.get(c) ?? (serverCategories.has(c) ? null : 0))}
+              estimated={valueCounter?.estimated ?? false}
+            />
           </button>
         ))}
       </div>

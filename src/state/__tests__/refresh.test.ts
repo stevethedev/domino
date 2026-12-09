@@ -64,6 +64,15 @@ describe("mergeBySite", () => {
     expect(merged.result.kind === "ok" && merged.result.data.find((d) => d.siteId === "b")).toEqual(site("b", ["B-1", "B-2"]));
   });
 
+  it("takes an incomplete site's fresh data, keeping its notice, rather than holding on to what was shown", () => {
+    const errors: LoadResult["errors"] = [
+      { siteId: "b", message: "The search returned only 1,000 of the 1,500 tickets it matched", incomplete: true },
+    ];
+    const next = two(["A-1"], ["B-1", "B-2"], errors);
+    const merged = mergeBySite({ result: two(["A-1"], ["B-1"]), ages: { a: 100, b: 200 } }, next, 500);
+    expect(merged).toEqual({ result: next, ages: { a: 500, b: 500 }, lagging: [] });
+  });
+
   it("reports a failing site with nothing shown for it as an error, keeping any partial data", () => {
     const errors = [{ siteId: "b", message: "401" }];
     const next = two(["A-1"], ["B-9"], errors);
