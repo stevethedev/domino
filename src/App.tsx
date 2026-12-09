@@ -340,13 +340,15 @@ function Shell(): ReactElement {
     const narrow = filters.issues;
     // The account ids behind the hidden assignees, from every ticket seen and looked up on each Jira
     // site, so the sites can leave their tickets out too.
-    const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites, queryScope.narrowAccounts);
+    const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites);
     const lookup = ++narrowingLookup.current;
-    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen).then((accounts) => {
-      if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
-      const { narrowAccounts: _old, ...base } = queryScope;
-      domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
-    });
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts).then(
+      (accounts) => {
+        if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
+        const { narrowAccounts: _old, ...base } = queryScope;
+        domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
+      },
+    );
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {

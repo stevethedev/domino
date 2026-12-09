@@ -77,9 +77,11 @@ export async function lookUpAssignees(
 }
 
 /**
- * The account ids each Jira site's search can leave out for the hidden assignees: those `seen`, and
- * those each hidden name is looked up under. Any id found under a hidden name is a ticket the
- * filters hide, so an id the lookup misses only costs fetching that ticket to drop it.
+ * The account ids each Jira site's search can leave out for the hidden assignees: those `seen` on
+ * this load's tickets, and those each hidden name is looked up under. Any id found under a hidden
+ * name is a ticket the filters hide, so an id the lookup misses only costs fetching that ticket to
+ * drop it. Ids `saved` from an earlier load are kept only where a site's lookup couldn't settle the
+ * name: where it did, they may be a renamed account's, whose tickets the filters no longer hide.
  */
 export async function hiddenAssigneeAccounts(
   source: JiraSource,
@@ -87,11 +89,22 @@ export async function hiddenAssigneeAccounts(
   siteIds: readonly string[],
   hidden: readonly string[],
   seen: Readonly<Record<string, AssigneeAccounts>> = {},
+  saved: Readonly<Record<string, AssigneeAccounts>> = {},
 ): Promise<Record<string, AssigneeAccounts>> {
-  const { accounts: all } = await lookUpAssignees(source, sites, siteIds, hidden, seen);
+  const { accounts: found, unsettled } = await lookUpAssignees(source, sites, siteIds, hidden, seen);
+  const asked = new Set(siteIds);
+  const settles = (siteId: string, name: string): boolean =>
+    asked.has(siteId) && !(Object.hasOwn(unsettled, siteId) && unsettled[siteId]?.includes(name));
+  const bySite = new Map(Object.entries(found).map(([siteId, byName]) => [siteId, new Map(Object.entries(byName))]));
+  for (const [siteId, byName] of Object.entries(saved))
+    for (const [name, ids] of Object.entries(byName)) {
+      if (settles(siteId, name)) continue;
+      const names = bySite.get(siteId) ?? new Map<string, readonly string[]>();
+      bySite.set(siteId, names.set(name, [...new Set([...(names.get(name) ?? []), ...ids])].sort()));
+    }
   return Object.fromEntries(
-    Object.entries(all).flatMap(([siteId, byName]) => {
-      const withIds = Object.entries(byName).filter(([name, ids]) => ids.length > 0 && hidden.includes(name));
+    [...bySite].flatMap(([siteId, byName]) => {
+      const withIds = [...byName].filter(([name, ids]) => ids.length > 0 && hidden.includes(name));
       return withIds.length ? [[siteId, Object.fromEntries(withIds)]] : [];
     }),
   );
