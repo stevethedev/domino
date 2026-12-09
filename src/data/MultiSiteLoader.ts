@@ -550,7 +550,10 @@ class LoadRun {
   /** The site's status and priority names, for the filters' search clauses: none it couldn't list. */
   private async jiraNames(siteId: string): Promise<JiraNames> {
     const [statuses] = await Promise.all([
-      this.call(siteId, () => this.source.fetchStatuses(siteId)).catch((): RawStatusDef[] => []),
+      this.call(siteId, () => this.source.fetchStatuses(siteId)).catch((e: unknown): RawStatusDef[] => {
+        if (e instanceof Aborted) throw e;
+        return [];
+      }),
       this.ensurePriorities(siteId),
     ]);
     return {

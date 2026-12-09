@@ -283,6 +283,19 @@ describe("MultiSiteLoader", () => {
     expect(search.mock.calls[0]?.[1]).toBe('(project in (CORE, WEB)) AND (status not in ("In Progress"))');
   });
 
+  it("names no status in a Jira site's search when the site can't list its statuses, and still loads", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const unlisted: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchStatuses: () => Promise.reject(new Error("403")),
+    });
+    const search = vi.spyOn(unlisted, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenStatuses: ["In Progress"] };
+    const acme = selected.filter((s) => s.id === "acme");
+    const res = await new MultiSiteLoader(unlisted).load({ mode: "jql", jql: "", narrow }, acme, sites);
+    expect(search.mock.calls[0]?.[1]).toBe("project in (CORE, WEB)");
+    expect(res).toMatchObject({ kind: "ok", errors: [] });
+  });
+
   it("searches a site again without the filters' clauses when it rejects them, and filters what it finds", async () => {
     // As Jira answers a status or type it doesn't have (another site's, say): the whole search fails.
     const inner = new FixtureSource(mockSites, mockLinkTypes);
