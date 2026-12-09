@@ -55,7 +55,7 @@ import { BrandMark } from "./ui/BrandMark";
 import { ISSUE_DETAIL_ID, TypeKey } from "./ui/IssueCard";
 import { IssueDetail, type IssueDetailData } from "./ui/IssueDetail";
 import { ConfigProblemBanner } from "./ui/ConfigProblemBanner";
-import { narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
+import { isCutShort, narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
 import { Toast, type ToastMessage } from "./ui/Toast";
 import { focusFirst } from "./ui/focusFirst";
 import { FocusRequestContext, focusRequest, type FocusRequest } from "./ui/focusRequest";
@@ -295,9 +295,7 @@ function Shell(): ReactElement {
   // A search cut short counted only its first tickets: the sites list the values the rest may have.
   const cutShort = useMemo(
     () =>
-      overCap?.counted === "matches" && overCap.more && overCap.overview && overviewIssues
-        ? { nodes: overviewIssues, data: overCap.overview }
-        : undefined,
+      overCap && isCutShort(overCap) && overCap.overview && overviewIssues ? { nodes: overviewIssues, data: overCap.overview } : undefined,
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
