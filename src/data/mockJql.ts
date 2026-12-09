@@ -55,7 +55,7 @@ function unwrapped(input: string): string {
   return s;
 }
 
-/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
+/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups without an OR of their own. */
 export function splitTopLevelAnd(input: string): string[] {
   const s = unwrapped(input);
   const parts: string[] = [];
@@ -76,7 +76,8 @@ export function splitTopLevelAnd(input: string): string[] {
   parts.push(s.slice(start));
   return parts.flatMap((p) => {
     const t = p.trim();
-    return t.startsWith("(") && closingParen(t, 0) === t.length - 1 ? splitTopLevelAnd(t) : [t];
+    const group = t.startsWith("(") && closingParen(t, 0) === t.length - 1;
+    return group && splitTopLevelOr(unwrapped(t)).length === 1 ? splitTopLevelAnd(t) : [t];
   });
 }
 
@@ -91,6 +92,26 @@ function closingParen(s: string, open: number): number {
   return -1;
 }
 
+/** A JQL value list split on its commas outside quoted strings (a backslash escapes the next character). */
+function splitValues(list: string): string[] {
+  const values: string[] = [];
+  let current = "";
+  let quote = false;
+  let escaped = false;
+  for (const c of list) {
+    if (escaped) escaped = false;
+    else if (c === "\\") escaped = true;
+    else if (c === '"') quote = !quote;
+    else if (c === "," && !quote) {
+      values.push(current);
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  return [...values, current];
+}
+
 export function parseMockJql(jql: string): MockClause[] {
   const body = jql.replace(/\s+order\s+by\s+[\s\S]*$/i, "").trim();
   return body ? parseAnd(body) : [];
@@ -101,7 +122,7 @@ function parseAnd(body: string): MockClause[] {
   const branches = splitTopLevelOr(unwrapped(body));
   if (branches.length > 1) return [{ field: "any", options: branches.map(parseAnd) }];
   return splitTopLevelAnd(body).map((raw) => {
-    const options = splitTopLevelOr(raw);
+    const options = splitTopLevelOr(unwrapped(raw));
     return options.length > 1 ? { field: "any", options: options.map(parseAnd) } : parseClause(raw);
   });
 }
@@ -125,8 +146,7 @@ function parseClause(raw: string): MockClause {
   return {
     field,
     negate: op === "!=" || op === "not in",
-    values: list
-      .split(",")
+    values: splitValues(list)
       .map((v) => v.trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1").toLowerCase())
       .filter(Boolean),
   };

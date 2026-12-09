@@ -3,6 +3,7 @@ import { siteKindOf, type SiteConfig } from "../config/types";
 import { UNASSIGNED } from "../graph/visible";
 import { USER_SEARCH_MAX, type JiraSource } from "./JiraSource";
 import type { AssigneeAccounts } from "./narrowQuery";
+import type { CountRunner } from "./valueCounts";
 
 /** Lookups in flight at once. */
 const CONCURRENCY = 4;
@@ -31,17 +32,18 @@ export async function lookUpAssignees(
   siteIds: readonly string[],
   names: readonly string[],
   seen: Readonly<Record<string, AssigneeAccounts>> = {},
+  run: CountRunner = pLimit(CONCURRENCY),
 ): Promise<AssigneeLookup> {
   const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
-  const isSeen = ([siteId, name]: readonly [string, string]): boolean => Object.hasOwn(seen[siteId] ?? {}, name);
+  const isSeen = ([siteId, name]: readonly [string, string]): boolean =>
+    Object.hasOwn(seen, siteId) && Object.hasOwn(seen[siteId] ?? {}, name);
   const all = [...new Set(siteIds)]
     .filter((id) => jira.has(id))
     .flatMap((siteId) => names.filter((n) => n !== UNASSIGNED && n.trim()).map((name) => [siteId, name] as const));
   const asks = [...all.filter((a) => !isSeen(a)), ...all.filter(isSeen)].slice(0, MAX_LOOKUPS);
-  const limit = pLimit(CONCURRENCY);
   const found = await Promise.all(
     asks.map(([siteId, name]) =>
-      limit(async (): Promise<Readonly<{ ids: readonly string[]; settled: boolean }>> => {
+      run(async (): Promise<Readonly<{ ids: readonly string[]; settled: boolean }>> => {
         try {
           const users = await source.findUsers(siteId, name);
           const ids = users.flatMap((u) => (u.displayName === name && typeof u.accountId === "string" ? [u.accountId] : []));
@@ -52,19 +54,26 @@ export async function lookUpAssignees(
       }),
     ),
   );
-  const accounts = Object.fromEntries(Object.entries(seen).map(([siteId, byName]) => [siteId, { ...byName }]));
-  const unsettled: Record<string, string[]> = {};
-  for (const [siteId, name] of all.filter((a) => !asks.includes(a))) (unsettled[siteId] ??= []).push(name);
+  // Maps, as site ids and names are anyone's to choose (`constructor`, `__proto__`).
+  const accounts = new Map(Object.entries(seen).map(([siteId, byName]) => [siteId, new Map(Object.entries(byName))]));
+  const unsettled = new Map<string, string[]>();
+  const unsettle = (siteId: string, name: string): void => {
+    unsettled.set(siteId, [...(unsettled.get(siteId) ?? []), name]);
+  };
+  for (const [siteId, name] of all.filter((a) => !asks.includes(a))) unsettle(siteId, name);
   asks.forEach(([siteId, name], i) => {
+    // A lookup the runner skipped (the search is gone) settles nothing.
     const { ids, settled } = found[i] ?? { ids: [], settled: false };
-    if (!settled) (unsettled[siteId] ??= []).push(name);
+    if (!settled) unsettle(siteId, name);
     // Nothing found and nothing settled: leave the name as seen (or absent, so it can't be counted).
     if (!settled && ids.length === 0) return;
-    const bySite = (accounts[siteId] ??= {});
-    const known = Object.hasOwn(bySite, name) ? (bySite[name] ?? []) : [];
-    bySite[name] = [...new Set([...known, ...ids])].sort();
+    const bySite = accounts.get(siteId) ?? new Map<string, readonly string[]>();
+    accounts.set(siteId, bySite.set(name, [...new Set([...(bySite.get(name) ?? []), ...ids])].sort()));
   });
-  return { accounts, unsettled };
+  return {
+    accounts: Object.fromEntries([...accounts].map(([siteId, byName]) => [siteId, Object.fromEntries(byName)])),
+    unsettled: Object.fromEntries(unsettled),
+  };
 }
 
 /**

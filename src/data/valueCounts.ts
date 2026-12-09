@@ -99,11 +99,17 @@ function gitHubClause(field: CountField, value: string): Clause {
   }
 }
 
-/** Runs one site's count of one value: a limit, so a search's counts share one bound. */
-export type CountRunner = (count: () => Promise<number | null>) => Promise<number | null>;
+/**
+ * Runs one request of a search's counting (a count, or a user lookup): a limit, so they all share
+ * one bound. A request it skips (the search is gone) gives null.
+ */
+export type CountRunner = <T>(request: () => Promise<T>) => Promise<T | null>;
 
 /** One search's counts, every filter's, share this: at most CONCURRENCY requests at a time. */
 export const countLimit = (): LimitFunction => pLimit(CONCURRENCY);
+
+/** A record's own entry for a key anyone can choose (a site id `constructor` isn't Object's). */
+const own = <V>(record: Readonly<Record<string, V>>, key: string): V | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
 
 /** Whether counts on these searches are estimates: Jira's are (approximate-count); GitHub's are exact. */
 export function countsAreEstimates(searches: readonly SiteSearch[], sites: readonly SiteConfig[]): boolean {
@@ -177,6 +183,7 @@ export async function countValues(
           searches.map((s) => s.siteId),
           unique,
           accounts,
+          run,
         )
       : { accounts, unsettled: {} };
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
@@ -195,7 +202,7 @@ export async function countValues(
       const singles: Candidate[] = [];
       const grouped: Candidate[] = [];
       unique.forEach((value, i) => {
-        const clause = valueClause(field, value, isGitHub, ids[siteId]);
+        const clause = valueClause(field, value, isGitHub, own(ids, siteId));
         if (clause === "none" || clause === null) out.set(value, clause === "none" ? 0 : null);
         else (i < MAX_COUNTED_VALUES ? singles : grouped).push({ value, add: clause.add });
       });
@@ -214,7 +221,7 @@ export async function countValues(
           const ns = searches.flatMap((s, i) => (s.siteId === siteId ? [perSearch[i]?.get(value) ?? null] : []));
           const sum = ns.reduce<number>((a, n) => a + (n ?? 0), 0);
           // A name the site's lookup couldn't settle may have accounts it didn't find: at least `sum`.
-          const settled = !unsettled[siteId]?.includes(value);
+          const settled = !own(unsettled, siteId)?.includes(value);
           if (settled && ns.every((n) => n !== null)) return { n: sum, exact: true };
           const seen = searched.filter((x) => x.siteId === siteId && FIELD_VALUE[field](x) === value).length;
           return { n: Math.max(sum, seen), exact: false };
