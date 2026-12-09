@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ValueCount } from "../../data/valueCounts";
 import type { GraphNode, Priority, StatusCategory } from "../../graph/types";
-import { byPriority, byStatus, countNote, valueCount } from "../FilterPanel";
+import { byPriority, byStatus, countNote, countTitle, valueCount } from "../FilterPanel";
 
 const node = (key: string, priority?: Priority): GraphNode => ({
   uid: `a:${key}`,
@@ -165,6 +165,22 @@ describe("countNote", () => {
     ).toBe("Counted on the sites, for the whole query; those marked + are at least that many");
   });
 
+  it("says a + count on estimates is only about at least that many", () => {
+    expect(
+      countNote(
+        { a: exact(3), b: partial(2) },
+        [
+          ["a", 1],
+          ["b", 1],
+        ],
+        true,
+      ),
+    ).toBe("Estimated on the sites, for the whole query; those marked + are about at least that many");
+    expect(countNote({ a: partial(2) }, [["a", 1]], true)).toBe(
+      "The sites couldn't count these on the whole query: each is about at least that many",
+    );
+  });
+
   it("doesn't say the whole query was counted when no value was", () => {
     // GitHub's assignees: a site can't count any of them.
     expect(
@@ -177,5 +193,14 @@ describe("countNote", () => {
         false,
       ),
     ).toBe("The sites couldn't count these on the whole query: each is at least that many");
+  });
+});
+
+describe("countTitle", () => {
+  it("explains a + count, and that on estimates it is only about that many", () => {
+    expect(countTitle({ n: 3, atLeast: true }, false)).toMatch(/^At least this many/);
+    expect(countTitle({ n: 3, atLeast: true }, true)).toMatch(/^About at least this many: .*estimate/);
+    expect(countTitle({ n: 3, atLeast: false }, true)).toBeUndefined();
+    expect(countTitle(null, false)).toBe("None of the tickets counted");
   });
 });
