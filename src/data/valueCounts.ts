@@ -190,6 +190,16 @@ export const MAX_GROUP = 50;
 
 type Candidate = Readonly<{ value: string; add: string }>;
 
+/** The fields counted by name, which the sites match in any case. */
+const byName: ReadonlySet<CountField> = new Set(["status", "type", "priority"]);
+
+/** The values another value spells the same but for case. */
+function namesClashingInCase(values: readonly string[]): Set<string> {
+  const spellings = new Map<string, Set<string>>();
+  for (const v of values) spellings.set(v.toLowerCase(), (spellings.get(v.toLowerCase()) ?? new Set<string>()).add(v));
+  return new Set([...spellings.values()].flatMap((same) => (same.size > 1 ? [...same] : [])));
+}
+
 /**
  * Each candidate's count on one search, a group at a time: a group counting none puts every value
  * in it at 0; one counting some is split in half and counted again, down to single values, within
@@ -253,6 +263,7 @@ export async function countValues(
         )
       : { accounts, unsettled: {} };
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
+  const clashing = byName.has(field) ? namesClashingInCase(unique) : new Set<string>();
   // Each search's count of each value.
   const perSearch = await Promise.all(
     searches.map(async ({ siteId, query }): Promise<Map<string, number | null>> => {
@@ -269,7 +280,9 @@ export async function countValues(
       const grouped: Candidate[] = [];
       unique.forEach((value, i) => {
         const clause = valueClause(field, value, isGitHub, own(ids, siteId));
-        if (clause === "none" || clause === null) out.set(value, clause === "none" ? 0 : null);
+        if (clause === "none") out.set(value, 0);
+        // A clash: the sites would count both spellings for each, where the filters show each its own.
+        else if (clause === null || clashing.has(value)) out.set(value, null);
         else (i < MAX_COUNTED_VALUES ? singles : grouped).push({ value, add: clause.add });
       });
       const ns = await Promise.all(singles.map((c) => run(() => count(c.add))));
