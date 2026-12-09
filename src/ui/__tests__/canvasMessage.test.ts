@@ -3,7 +3,7 @@ import type { SiteConfig } from "../../config/types";
 import { issueNode } from "../../graph/buildGraph";
 import { issue } from "../../graph/__tests__/helpers";
 import { NO_ISSUE_FILTERS } from "../../graph/visible";
-import { narrowingOf, noSitesShown, overCapHeadline } from "../canvasMessage";
+import { isCutShort, narrowingOf, noSitesShown, overCapHeadline } from "../canvasMessage";
 
 const site = (id: string, enabled: boolean): SiteConfig => ({
   id,
@@ -40,6 +40,16 @@ describe("overCapHeadline", () => {
   });
 });
 
+describe("isCutShort", () => {
+  it("is a search that counted only its first tickets: past the overview limit, or short of its exact total", () => {
+    const matches = { counted: "matches" as const, count: 1500, more: false };
+    expect(isCutShort(matches)).toBe(false);
+    expect(isCutShort({ ...matches, more: true })).toBe(true);
+    expect(isCutShort({ ...matches, short: true })).toBe(true); // GitHub's 1,000 of 1,500
+    expect(isCutShort({ counted: "nodes", count: 30, more: true })).toBe(false);
+  });
+});
+
 describe("narrowingOf", () => {
   const nodes = [
     issueNode(issue("A-1", "done"), site("a", true)),
@@ -62,6 +72,21 @@ describe("narrowingOf", () => {
   it("says when the tickets fit but the ones they link to went over", () => {
     expect(narrowingOf({ counted: "nodes", count: 9, more: true }, nodes, hideDone, 2)).toEqual({ kind: "links" });
     expect(narrowingOf({ counted: "nodes", count: 9, more: true }, undefined, hideDone, 2)).toEqual({ kind: "none" });
+  });
+
+  it("can't count what a search the filters narrowed left out, once they show more than it did", () => {
+    const searched = { ...matches, searchedWith: { ...NO_ISSUE_FILTERS, hiddenCategories: ["inprogress" as const] } };
+    // In Progress was hidden from the search but shows now: the overview doesn't have those tickets.
+    expect(narrowingOf(searched, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    // Hiding at least what the search did, the overview has every ticket that could show.
+    expect(narrowingOf(searched, nodes, { ...NO_ISSUE_FILTERS, hiddenCategories: ["done", "inprogress"] }, 2)).toEqual({
+      kind: "fits",
+      count: 2,
+    });
+  });
+
+  it("can't count a search that stopped short of its exact total, as GitHub's does at 1,000", () => {
+    expect(narrowingOf({ ...matches, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
   });
 
   it("can't count a search a site cut short", () => {
