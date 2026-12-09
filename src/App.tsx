@@ -56,7 +56,7 @@ import { BrandMark } from "./ui/BrandMark";
 import { ISSUE_DETAIL_ID, TypeKey } from "./ui/IssueCard";
 import { IssueDetail, type IssueDetailData } from "./ui/IssueDetail";
 import { ConfigProblemBanner } from "./ui/ConfigProblemBanner";
-import { narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
+import { isCutShort, narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
 import { Toast, type ToastMessage } from "./ui/Toast";
 import { focusFirst } from "./ui/focusFirst";
 import { FocusRequestContext, focusRequest, type FocusRequest } from "./ui/focusRequest";
@@ -296,7 +296,7 @@ function Shell(): ReactElement {
   // A search cut short counted only its first tickets: the sites list the values the rest may have.
   const cutShort = useMemo(
     () =>
-      overCap?.counted === "matches" && overCap.more && overCap.overview && overviewIssues
+      overCap && isCutShort(overCap) && overCap.overview && overviewIssues
         ? { nodes: overviewIssues, data: overCap.overview, searches: overCap.searches }
         : undefined,
     [overCap, overviewIssues],
@@ -315,9 +315,11 @@ function Shell(): ReactElement {
         : {},
     [cutShort, domino.config, serverValues],
   );
+  // Counting waits for the values the sites list: a menu counts once per search, so values that
+  // came in later would go uncounted.
   const valueCounter = useValueCounts(
     jiraSource,
-    cutShort && overCap?.searches,
+    serverValues && cutShort && overCap?.searches,
     domino.config?.sites ?? NO_SITES,
     countAccounts,
     cutShort?.nodes ?? NO_NODES,

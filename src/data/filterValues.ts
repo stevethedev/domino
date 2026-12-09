@@ -29,13 +29,38 @@ export const MAX_PROJECTS_PER_SITE = 20;
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]*$/;
 
+/** `jql` with what's inside its quoted values blanked, quotes and length kept, so a clause found in it is found at the same place in `jql`. */
+function blankQuoted(jql: string): string {
+  let out = "";
+  let quote: string | undefined;
+  for (let i = 0; i < jql.length; i++) {
+    const c = jql.charAt(i);
+    if (quote === undefined) {
+      if (c === '"' || c === "'") quote = c;
+      out += c;
+    } else if (c === "\\") {
+      out += i + 1 < jql.length ? "  " : " ";
+      i++;
+    } else if (c === quote) {
+      quote = undefined;
+      out += c;
+    } else out += " ";
+  }
+  return out;
+}
+
+const PROJECT_CLAUSE = /\bproject\s*(?:=\s*(["']?)([\w]+)\1|in\s*\(([^)]*)\))/i;
+
 /**
- * The project keys a JQL search names in `project = KEY` or `project in (KEY, ...)` (bare, or in either quotes), anywhere in it:
- * only ever extra projects to ask about, so a negated or OR'd clause costs a request, nothing more.
+ * The project keys a JQL search names in `project = KEY` or `project in (KEY, ...)` (bare, or in either quotes), anywhere in it
+ * but inside a quoted value: only ever extra projects to ask about, so a negated or OR'd clause costs a request, nothing more.
  */
 export function projectsNamedIn(jql: string): string[] {
   const keys = new Set<string>();
-  for (const m of jql.matchAll(/\bproject\s*(?:=\s*(["']?)([\w]+)\1|in\s*\(([^)]*)\))/gi)) {
+  // Found where quoted values are blanked (so `summary ~ "project = X"` isn't a clause), read from `jql`.
+  for (const found of blankQuoted(jql).matchAll(/\bproject\s*(?:=\s*(?:"[^"]*"|'[^']*'|\w+)|in\s*\([^)]*\))/gi)) {
+    const m = PROJECT_CLAUSE.exec(jql.slice(found.index, found.index + found[0].length));
+    if (!m) continue;
     // One key (group 2) or a list (group 3): join leaves out the group that didn't match.
     for (const raw of [m[2], m[3]].join(",").split(",")) {
       const key = raw
