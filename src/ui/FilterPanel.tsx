@@ -343,7 +343,10 @@ export function FilterPanel({
         <p className="hint">
           Counted from the {issues.length} tickets searched{valueCounter ? ", until a menu's values are counted on the sites" : ""}. Values
           marked – are on the sites, but none of those tickets have them
-          {valueCounter ? "; a count marked + is at least that many, as a site couldn't count it and its tickets searched stand in" : ""}.
+          {valueCounter
+            ? `; a count marked + is ${valueCounter.estimated ? "about " : ""}at least that many, as a site couldn't count it and its tickets searched stand in`
+            : ""}
+          .
         </p>
       )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
