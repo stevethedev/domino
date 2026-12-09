@@ -37,6 +37,12 @@ describe("mock JQL", () => {
     ]);
   });
 
+  it("splits a value list only on commas outside quotes", () => {
+    expect(parseMockJql('status not in ("Ready, waiting", "Say \\"a, b\\"", Done)')).toEqual([
+      { field: "status", negate: true, values: ["ready, waiting", 'say "a, b"', "done"] },
+    ]);
+  });
+
   it("matches issueLinkType by direction", () => {
     const acme = mockSites.acme.issues;
     const blocks = parseMockJql("issueLinkType = blocks");

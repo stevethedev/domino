@@ -10,43 +10,54 @@ import { combineGitHubQuery } from "../github/query";
 import type { JiraSource } from "../JiraSource";
 import { combineJql } from "../jqlPresets";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
-import { assigneeAccountsOf, narrowGitHub, narrowJql } from "../narrowQuery";
+import { assigneeAccountsOf, narrowGitHub, narrowJql, type JiraNames } from "../narrowQuery";
 
 const hide = (patch: Partial<IssueFilters>): IssueFilters => ({ ...NO_ISSUE_FILTERS, ...patch });
+// A site that spells every name the tests hide as they do.
+const ANY_NAMES = { statuses: { has: (): boolean => true }, priorities: { has: (): boolean => true } } satisfies JiraNames;
 
 describe("narrowJql", () => {
   it("writes nothing for filters that hide nothing", () => {
-    expect(narrowJql(NO_ISSUE_FILTERS)).toBe("");
+    expect(narrowJql(NO_ISSUE_FILTERS, ANY_NAMES)).toBe("");
   });
 
-  it("leaves out hidden categories by id, statuses and types by name", () => {
-    expect(narrowJql(hide({ hiddenCategories: ["done", "unknown"], hiddenStatuses: ["In Review"], hiddenTypes: ["Epic", "Bug"] }))).toBe(
-      'statusCategory not in (3) AND status not in ("In Review") AND issuetype not in ("Epic", "Bug")',
-    );
+  it("leaves out hidden categories by id and statuses by name, leaving types to Domino", () => {
+    expect(
+      narrowJql(hide({ hiddenCategories: ["done", "unknown"], hiddenStatuses: ["In Review"], hiddenTypes: ["Epic", "Bug"] }), ANY_NAMES),
+    ).toBe('statusCategory not in (3) AND status not in ("In Review")');
+  });
+
+  it("names only the statuses and priorities the site spells the same way, as JQL ignores case and the filters don't", () => {
+    const names = { statuses: new Set(["In Review"]), priorities: new Set(["Low"]) };
+    expect(
+      narrowJql(hide({ hiddenStatuses: ["In review", "In Review", "Merged"], hiddenPriorities: ["low", "Low", NO_PRIORITY] }), names),
+    ).toBe('status not in ("In Review") AND priority not in ("Low")');
   });
 
   it("escapes quotes and backslashes in names", () => {
-    expect(narrowJql(hide({ hiddenStatuses: ['Say "hi"', "a\\b"] }))).toBe('status not in ("Say \\"hi\\"", "a\\\\b")');
+    expect(narrowJql(hide({ hiddenStatuses: ['Say "hi"', "a\\b"] }), ANY_NAMES)).toBe('status not in ("Say \\"hi\\"", "a\\\\b")');
   });
 
   it("leaves out priorities only when tickets with none are hidden too, as `not in` drops those", () => {
-    expect(narrowJql(hide({ hiddenPriorities: ["Low"] }))).toBe("");
-    expect(narrowJql(hide({ hiddenPriorities: ["Low", NO_PRIORITY] }))).toBe('priority not in ("Low")');
-    expect(narrowJql(hide({ hiddenPriorities: [NO_PRIORITY] }))).toBe("");
+    expect(narrowJql(hide({ hiddenPriorities: ["Low"] }), ANY_NAMES)).toBe("");
+    expect(narrowJql(hide({ hiddenPriorities: ["Low", NO_PRIORITY] }), ANY_NAMES)).toBe('priority not in ("Low")');
+    expect(narrowJql(hide({ hiddenPriorities: [NO_PRIORITY] }), ANY_NAMES)).toBe("");
   });
 
   it("leaves out assignees by account id, keeping unassigned tickets unless they're hidden", () => {
     const accounts = { Ada: ["acc-ada", "acc-ada-2"], Bo: ["acc-bo"] };
-    expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }), accounts)).toBe('(assignee not in ("acc-ada", "acc-ada-2") OR assignee is EMPTY)');
-    expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Bo", UNASSIGNED] }), accounts)).toBe(
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }), ANY_NAMES, accounts)).toBe(
+      '(assignee not in ("acc-ada", "acc-ada-2") OR assignee is EMPTY)',
+    );
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Bo", UNASSIGNED] }), ANY_NAMES, accounts)).toBe(
       'assignee not in ("acc-ada", "acc-ada-2", "acc-bo")',
     );
-    expect(narrowJql(hide({ hiddenAssignees: [UNASSIGNED] }))).toBe("assignee is not EMPTY");
+    expect(narrowJql(hide({ hiddenAssignees: [UNASSIGNED] }), ANY_NAMES)).toBe("assignee is not EMPTY");
   });
 
   it("leaves a hidden assignee without known account ids to Domino", () => {
-    expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }))).toBe("");
-    expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Cy"] }), { Ada: ["acc-ada"] })).toBe(
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }), ANY_NAMES)).toBe("");
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Cy"] }), ANY_NAMES, { Ada: ["acc-ada"] })).toBe(
       '(assignee not in ("acc-ada") OR assignee is EMPTY)',
     );
   });
@@ -133,7 +144,7 @@ describe("narrowed searches keep everything the filters show", () => {
     const site = getOrThrow(sites, "acme");
     const base = site.baseJql ?? "";
     const narrowed = (f: IssueFilters, nodes: readonly GraphNode[]): string =>
-      combineJql(base, narrowJql(f, assigneeAccountsOf(nodes, f.hiddenAssignees, mockConfig.sites).acme));
+      combineJql(base, narrowJql(f, ANY_NAMES, assigneeAccountsOf(nodes, f.hiddenAssignees, mockConfig.sites).acme));
     expect(await check(jira, "acme", base, narrowed)).toBeGreaterThan(0);
   });
 
@@ -144,7 +155,7 @@ describe("narrowed searches keep everything the filters show", () => {
     const name = defined(nodes.find((n) => n.assigneeName)?.assigneeName, "an assignee");
     for (const hiddenAssignees of [[name], [name, UNASSIGNED], [UNASSIGNED]]) {
       const f = hide({ hiddenAssignees });
-      const jql = combineJql(base, narrowJql(f, assigneeAccountsOf(nodes, hiddenAssignees, mockConfig.sites).acme));
+      const jql = combineJql(base, narrowJql(f, ANY_NAMES, assigneeAccountsOf(nodes, hiddenAssignees, mockConfig.sites).acme));
       const shown = nodes.filter((n) => passesIssueFilters(n, f)).map((n) => n.key);
       expect((await jira.fetchByJql("acme", jql)).issues.map((i) => i.key).sort(), jql).toEqual(shown.sort());
     }

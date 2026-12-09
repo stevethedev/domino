@@ -237,8 +237,31 @@ fn parse_clause(raw: &str) -> JiraResult<Clause> {
         return Err(unsupported());
     };
     let list = list.strip_prefix('(').and_then(|l| l.strip_suffix(')')).unwrap_or(list);
-    let values = list.split(',').map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
+    let values = split_values(list).into_iter().map(|v| unquote(v.trim()).to_ascii_lowercase()).filter(|v| !v.is_empty()).collect();
     Ok(Clause::Match { field, negate, values })
+}
+
+/// A JQL value list split on its commas outside quoted strings (a backslash escapes the next character).
+fn split_values(list: &str) -> Vec<&str> {
+    let (mut quote, mut escaped, mut start) = (false, false, 0_usize);
+    let mut values = Vec::new();
+    for (i, c) in list.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '"' => quote = !quote,
+            ',' if !quote => {
+                values.push(list.get(start..i).unwrap_or_default());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    values.push(list.get(start..).unwrap_or_default());
+    values
 }
 
 /// A JQL value without its quotes and backslash escapes (`"In \"Review\""` is `In "Review"`).
@@ -389,6 +412,14 @@ mod tests {
         assert_eq!(
             parse_jql(r#"status not in ("In \"Review\"", Done)"#).unwrap(),
             vec![Clause::Match { field: Field::Status, negate: true, values: vec![r#"in "review""#.into(), "done".into()] }]
+        );
+        assert_eq!(
+            parse_jql(r#"status in ("Ready, waiting", "Say \"a, b\"", Done)"#).unwrap(),
+            vec![Clause::Match {
+                field: Field::Status,
+                negate: false,
+                values: vec!["ready, waiting".into(), r#"say "a, b""#.into(), "done".into()]
+            }]
         );
         parse_jql("labels = x").unwrap_err();
         parse_jql("assignee is someone").unwrap_err();
