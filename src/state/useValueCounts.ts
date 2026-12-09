@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SiteConfig } from "../config/types";
 import type { JiraSource } from "../data/JiraSource";
 import type { SiteSearch } from "../data/MultiSiteLoader";
 import type { AssigneeAccounts } from "../data/narrowQuery";
 import type { GraphNode } from "../graph/types";
-import { countLimit, countsAreEstimates, countValues, type CountField, type ValueCounts } from "../data/valueCounts";
+import { countLimit, countsAreEstimates, countValues, type CountField, type CountRunner, type ValueCounts } from "../data/valueCounts";
 
 export type ValueCounter = Readonly<{
   /** A filter's counts once in; undefined until asked for, and while counting. */
@@ -33,24 +33,36 @@ export function useValueCounts(
     byField: {},
   });
   const asked = useRef<{ for: typeof searches; fields: Set<CountField> }>({ for: searches, fields: new Set() });
+  // Layout effects, which run before any passive one: a menu's effect can ask for counts in the
+  // same commit that brings new accounts (or a new search), and must see them.
   const latest = useRef({ source, sites, accounts, searched });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { source, sites, accounts, searched };
   });
+  // The search counts are for now: a count still queued or coming in for any other is dropped.
+  const current = useRef(searches);
+  useLayoutEffect(() => {
+    current.current = searches;
+    return (): void => {
+      current.current = undefined;
+    };
+  }, [searches]);
   // One limit for all of a search's counts; a count that starts after a new search is skipped.
   const limit = useMemo(() => countLimit(), [searches]);
   const request = useCallback(
     (field: CountField, values: readonly string[]): void => {
       if (!searches) return;
       // A new search starts over here, not in an effect: a menu's effect can ask before this hook's runs.
-      if (asked.current.for !== searches) asked.current = { for: searches, fields: new Set() };
+      if (asked.current.for !== searches) {
+        asked.current = { for: searches, fields: new Set() };
+        current.current = searches;
+      }
       if (asked.current.fields.has(field)) return;
       asked.current.fields.add(field);
       const { source: src, sites: s, accounts: a, searched: seen } = latest.current;
-      const run = (count: () => Promise<number | null>): Promise<number | null> =>
-        limit(() => (asked.current.for === searches ? count() : Promise.resolve(null)));
+      const run: CountRunner = (task) => limit(() => (current.current === searches ? task() : Promise.resolve(null)));
       void countValues(src, searches, s, field, values, a, seen, run).then((result) => {
-        if (asked.current.for !== searches) return; // a newer search started over
+        if (current.current !== searches) return; // the search changed, or the counter went away
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
       });
     },

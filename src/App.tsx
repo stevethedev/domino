@@ -57,7 +57,7 @@ import { BrandMark } from "./ui/BrandMark";
 import { ISSUE_DETAIL_ID, TypeKey } from "./ui/IssueCard";
 import { IssueDetail, type IssueDetailData } from "./ui/IssueDetail";
 import { ConfigProblemBanner } from "./ui/ConfigProblemBanner";
-import { narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
+import { isCutShort, narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
 import { Toast, type ToastMessage } from "./ui/Toast";
 import { focusFirst } from "./ui/focusFirst";
 import { FocusRequestContext, focusRequest, type FocusRequest } from "./ui/focusRequest";
@@ -297,7 +297,7 @@ function Shell(): ReactElement {
   // A search cut short counted only its first tickets: the sites list the values the rest may have.
   const cutShort = useMemo(
     () =>
-      overCap?.counted === "matches" && overCap.more && overCap.overview && overviewIssues
+      overCap && isCutShort(overCap) && overCap.overview && overviewIssues
         ? { nodes: overviewIssues, data: overCap.overview, searches: overCap.searches }
         : undefined,
     [overCap, overviewIssues],
@@ -316,9 +316,11 @@ function Shell(): ReactElement {
         : {},
     [cutShort, domino.config, serverValues],
   );
+  // Counting waits for the values the sites list: a menu counts once per search, so values that
+  // came in later would go uncounted.
   const valueCounter = useValueCounts(
     jiraSource,
-    cutShort && overCap?.searches,
+    serverValues && cutShort && overCap?.searches,
     domino.config?.sites ?? NO_SITES,
     countAccounts,
     cutShort?.nodes ?? NO_NODES,
@@ -340,11 +342,13 @@ function Shell(): ReactElement {
     const narrow = filters.issues;
     // The account ids behind the hidden assignees, from every ticket seen and looked up on each Jira
     // site, so the sites can leave their tickets out too.
-    const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites, queryScope.narrowAccounts);
+    const tickets = [...(overviewIssues ?? []), ...loadedIssues];
+    const seen = assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites);
     const lookup = ++narrowingLookup.current;
     setLookingUpHidden(true);
-    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen)
-      .catch(() => seen)
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts)
+      // A lookup that fails settles nothing: the ids seen, and those saved, still go.
+      .catch(() => assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites, queryScope.narrowAccounts))
       .then((accounts) => {
         if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
         setLookingUpHidden(false);

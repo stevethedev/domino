@@ -33,7 +33,7 @@ describe("hiddenAssigneeAccounts", () => {
     const source = new FixtureSource(mockSites, mockLinkTypes);
     const hidden = ["Noor Haddad"];
     const accounts = await hiddenAssigneeAccounts(source, sites, ["partner"], hidden);
-    const jql = narrowJql(filters(hidden), accounts.partner);
+    const jql = narrowJql(filters(hidden), { statuses: new Set(), priorities: new Set() }, accounts.partner);
     const all = await source.fetchByJql("partner", "project in (PAY, CORE)");
     const narrowed = await source.fetchByJql("partner", `(project in (PAY, CORE)) AND ${jql}`);
     expect(narrowed.issues.map((i) => i.key).sort()).toEqual(
@@ -42,6 +42,22 @@ describe("hiddenAssigneeAccounts", () => {
         .map((i) => i.key)
         .sort(),
     );
+  });
+
+  it("drops the ids saved from an earlier load for a name the site settles, as its account was renamed", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    // Ada was renamed: no account on Acme has her name now, so her saved id is someone else's.
+    const saved = { acme: { Ada: ["acc-renamed"], "Priya Raman": ["acc-old-priya"] } };
+    const seen = { acme: { "Priya Raman": ["acc-inactive-priya"] } };
+    const accounts = await hiddenAssigneeAccounts(source, sites, ["acme"], ["Ada", "Priya Raman"], seen, saved);
+    // The ids on this load's tickets stay: Jira lists only active users, so the lookup may not find them.
+    expect(accounts).toEqual({ acme: { "Priya Raman": ["acc-inactive-priya", "acc-priya-raman"] } });
+  });
+
+  it("keeps the saved ids for a name the site can't settle", async () => {
+    const failing = new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"]));
+    const saved = { partner: { Ada: ["acc-ada"] } };
+    expect(await hiddenAssigneeAccounts(failing, sites, ["partner"], ["Ada"], {}, saved)).toEqual(saved);
   });
 
   it("keeps the ids seen where a site can't be asked", async () => {

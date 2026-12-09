@@ -22,6 +22,7 @@ import {
   MAX_GROUP_SEARCHES,
   valueClause,
   type CountField,
+  type CountRunner,
 } from "../valueCounts";
 
 const sites = mockConfig.sites;
@@ -255,6 +256,48 @@ describe("lookUpAssignees", () => {
       accounts: { acme: { Bo: ["b1"] } },
       unsettled: { acme: ["Bo"] },
     });
+  });
+});
+
+describe("lookUpAssignees with odd keys", () => {
+  // Site ids and display names are anyone's to choose: none may be read off Object.prototype.
+  const odd = sites.map((s) => (s.id === "acme" ? { ...s, id: "constructor" } : s));
+
+  it("looks up and fails on a site named constructor, and keeps a name __proto__'s ids", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    vi.spyOn(source, "findUsers").mockImplementation((siteId, name) =>
+      siteId === "partner" ? Promise.reject(new Error("503")) : Promise.resolve([{ accountId: `id-${name}`, displayName: name }]),
+    );
+    const found = await lookUpAssignees(source, odd, ["constructor", "partner"], ["__proto__", "Bo"]);
+    expect(Object.keys(found.accounts)).toEqual(["constructor"]);
+    const onSite = new Map(Object.entries(new Map(Object.entries(found.accounts)).get("constructor") ?? {}));
+    expect(onSite.get("__proto__")).toEqual(["id-__proto__"]);
+    expect(onSite.get("Bo")).toEqual(["id-Bo"]);
+    expect(found.unsettled.partner).toEqual(["__proto__", "Bo"]);
+  });
+
+  it("counts a status on a site named constructor", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    vi.spyOn(source, "countByJql").mockResolvedValue(3);
+    const searches = [{ siteId: "constructor", query: "project = CORE" }];
+    expect(await countValues(source, searches, odd, "status", ["To Do"])).toEqual({ "To Do": { n: 3, exact: true } });
+    expect(await countValues(source, searches, odd, "assignee", ["Bo"])).toEqual({ Bo: { n: 0, exact: false } });
+  });
+});
+
+describe("lookUpAssignees on the search's runner", () => {
+  it("runs the lookups through the counts' runner, and takes one it skips as unsettled", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    const find = vi.spyOn(source, "findUsers");
+    const ran: string[] = [];
+    const run: CountRunner = async (task) => {
+      ran.push("task");
+      return ran.length === 1 ? null : task();
+    };
+    const found = await lookUpAssignees(source, sites, ["acme"], ["Priya Raman", "Noor Haddad"], {}, run);
+    expect(ran).toHaveLength(2);
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(found.unsettled).toEqual({ acme: ["Priya Raman"] });
   });
 });
 
