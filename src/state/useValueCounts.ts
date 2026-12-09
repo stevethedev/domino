@@ -4,7 +4,7 @@ import type { JiraSource } from "../data/JiraSource";
 import type { SiteSearch } from "../data/MultiSiteLoader";
 import type { AssigneeAccounts } from "../data/narrowQuery";
 import type { GraphNode } from "../graph/types";
-import { countLimit, countsAreEstimates, countValues, type CountField, type ValueCounts } from "../data/valueCounts";
+import { countLimit, countsAreEstimates, countValues, type CountField, type CountRunner, type ValueCounts } from "../data/valueCounts";
 
 export type ValueCounter = Readonly<{
   /** A filter's counts once in; undefined until asked for, and while counting. */
@@ -58,8 +58,7 @@ export function useValueCounts(
       if (asked.current.fields.has(field)) return;
       asked.current.fields.add(field);
       const { source: src, sites: s, accounts: a, searched: seen } = latest.current;
-      const run = (count: () => Promise<number | null>): Promise<number | null> =>
-        limit(() => (current.current === searches ? count() : Promise.resolve(null)));
+      const run: CountRunner = (task) => limit(() => (current.current === searches ? task() : Promise.resolve(null)));
       void countValues(src, searches, s, field, values, a, seen, run).then((result) => {
         if (current.current !== searches) return; // the search changed, or the counter went away
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));

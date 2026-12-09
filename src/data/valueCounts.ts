@@ -98,11 +98,17 @@ function gitHubClause(field: CountField, value: string): Clause {
   }
 }
 
-/** Runs one site's count of one value: a limit, so a search's counts share one bound. */
-export type CountRunner = (count: () => Promise<number | null>) => Promise<number | null>;
+/**
+ * Runs one request of a search's counting (a count, or a user lookup): a limit, so they all share
+ * one bound. A request it skips (the search is gone) gives null.
+ */
+export type CountRunner = <T>(request: () => Promise<T>) => Promise<T | null>;
 
 /** One search's counts, every filter's, share this: at most CONCURRENCY requests at a time. */
 export const countLimit = (): LimitFunction => pLimit(CONCURRENCY);
+
+/** A record's own entry for a key anyone can choose (a site id `constructor` isn't Object's). */
+const own = <V>(record: Readonly<Record<string, V>>, key: string): V | undefined => (Object.hasOwn(record, key) ? record[key] : undefined);
 
 /** Whether counts on these searches are estimates: Jira's are (approximate-count); GitHub's are exact. */
 export function countsAreEstimates(searches: readonly SiteSearch[], sites: readonly SiteConfig[]): boolean {
@@ -130,15 +136,15 @@ export async function lookUpAssignees(
   siteIds: readonly string[],
   names: readonly string[],
   seen: Readonly<Record<string, AssigneeAccounts>> = {},
+  run: CountRunner = countLimit(),
 ): Promise<AssigneeLookup> {
   const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
   const asks = [...new Set(siteIds)]
     .filter((id) => jira.has(id))
     .flatMap((siteId) => names.filter((n) => n !== UNASSIGNED && n.trim()).map((name) => [siteId, name] as const));
-  const limit = pLimit(CONCURRENCY);
   const found = await Promise.all(
     asks.map(([siteId, name]) =>
-      limit(async (): Promise<Readonly<{ ids: readonly string[]; settled: boolean }>> => {
+      run(async (): Promise<Readonly<{ ids: readonly string[]; settled: boolean }>> => {
         try {
           const users = await source.findUsers(siteId, name);
           const ids = users.flatMap((u) => (u.displayName === name && typeof u.accountId === "string" ? [u.accountId] : []));
@@ -149,18 +155,22 @@ export async function lookUpAssignees(
       }),
     ),
   );
-  const accounts = Object.fromEntries(Object.entries(seen).map(([siteId, byName]) => [siteId, { ...byName }]));
-  const unsettled: Record<string, string[]> = {};
+  // Maps, as site ids and names are anyone's to choose (`constructor`, `__proto__`).
+  const accounts = new Map(Object.entries(seen).map(([siteId, byName]) => [siteId, new Map(Object.entries(byName))]));
+  const unsettled = new Map<string, string[]>();
   asks.forEach(([siteId, name], i) => {
+    // A lookup the runner skipped (the search is gone) settles nothing.
     const { ids, settled } = found[i] ?? { ids: [], settled: false };
-    if (!settled) (unsettled[siteId] ??= []).push(name);
+    if (!settled) unsettled.set(siteId, [...(unsettled.get(siteId) ?? []), name]);
     // Nothing found and nothing settled: leave the name as seen (or absent, so it can't be counted).
     if (!settled && ids.length === 0) return;
-    const bySite = (accounts[siteId] ??= {});
-    const known = Object.hasOwn(bySite, name) ? (bySite[name] ?? []) : [];
-    bySite[name] = [...new Set([...known, ...ids])].sort();
+    const bySite = accounts.get(siteId) ?? new Map<string, readonly string[]>();
+    accounts.set(siteId, bySite.set(name, [...new Set([...(bySite.get(name) ?? []), ...ids])].sort()));
   });
-  return { accounts, unsettled };
+  return {
+    accounts: Object.fromEntries([...accounts].map(([siteId, byName]) => [siteId, Object.fromEntries(byName)])),
+    unsettled: Object.fromEntries(unsettled),
+  };
 }
 
 /**
@@ -187,13 +197,14 @@ export async function countValues(
           searches.map((s) => s.siteId),
           counted,
           accounts,
+          run,
         )
       : { accounts, unsettled: {} };
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
   const tasks = counted.flatMap((value) =>
     searches.map(({ siteId, query }) => async (): Promise<number | null> => {
       const isGitHub = kindOf.get(siteId) === "github";
-      const clause = valueClause(field, value, isGitHub, ids[siteId]);
+      const clause = valueClause(field, value, isGitHub, own(ids, siteId));
       if (clause === "none") return 0;
       if (clause === null) return null;
       try {
@@ -215,7 +226,7 @@ export async function countValues(
             const ns = perSearch.filter((_, i) => searches[i]?.siteId === siteId);
             const sum = ns.reduce<number>((a, n) => a + (n ?? 0), 0);
             // A name the site's lookup couldn't settle may have accounts it didn't find: at least `sum`.
-            const settled = !unsettled[siteId]?.includes(value);
+            const settled = !own(unsettled, siteId)?.includes(value);
             if (settled && ns.every((n) => n !== null)) return { n: sum, exact: true };
             const seen = searched.filter((x) => x.siteId === siteId && FIELD_VALUE[field](x) === value).length;
             return { n: Math.max(sum, seen), exact: false };
