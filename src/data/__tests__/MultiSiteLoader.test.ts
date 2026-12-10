@@ -191,6 +191,11 @@ describe("MultiSiteLoader", () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
       expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
     });
+
+    it("still says it stopped short when its tickets fit but the ones they link to go over", async () => {
+      const res = await new MultiSiteLoader(shortOf(6), { maxNodes: 17 + 6 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "nodes", short: true });
+    });
   });
 
   it("keeps every ticket a complete search found in the overview, so the filters count what narrowing loads", async () => {
@@ -209,13 +214,26 @@ describe("MultiSiteLoader", () => {
     expect(res.overview?.map((d) => d.issues.length)).toEqual([11]);
   });
 
-  it("counts a query over the cap as more than the sites that answered when another site's search fails", async () => {
+  it("counts a query over the cap as at least the sites that answered when another site's search fails", async () => {
     const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"])), { maxNodes: 10 }).load(
       { mode: "jql", jql: "" },
       selected,
       sites,
     );
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: true, errors: [{ siteId: "partner" }] });
+    expect(res).toMatchObject({
+      kind: "overCap",
+      counted: "matches",
+      count: 17,
+      more: true,
+      uncounted: true,
+      errors: [{ siteId: "partner" }],
+    });
+    const whole = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(whole).not.toHaveProperty("uncounted");
   });
 
   it("counts a query over the cap exactly when another site has no query to run", async () => {
@@ -246,6 +264,8 @@ describe("MultiSiteLoader", () => {
       ["acme", 17, 0],
       ["partner", 11, 0],
     ]);
+    // Native links too, so building the overview's nodes makes no placeholders or edges for them.
+    expect(res.overview?.flatMap((d) => d.issues.filter((i) => i.fields.issuelinks?.length))).toEqual([]);
     expect(res.overview?.[0]?.priorities?.length).toBeGreaterThan(0); // the filter lists priorities in the site's order
   });
 

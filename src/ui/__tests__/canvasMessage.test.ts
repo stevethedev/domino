@@ -35,6 +35,13 @@ describe("overCapHeadline", () => {
     expect(overCapHeadline({ counted: "matches", count: 4000, more: true, about: 14_210 })).toBe("Too many tickets: about 14,210 match.");
   });
 
+  it("says at least the count, not more, when a site's search failed: it may have matched none", () => {
+    expect(overCapHeadline({ counted: "matches", count: 17, more: true, uncounted: true })).toBe("Too many tickets: at least 17 match.");
+    expect(overCapHeadline({ counted: "matches", count: 17, more: true, uncounted: true, about: 900 })).toBe(
+      "Too many tickets: at least 17 match.",
+    );
+  });
+
   it("counts linked tickets when they're what went over", () => {
     expect(overCapHeadline({ counted: "nodes", count: 312, more: true })).toBe("Too many tickets: 312+ with the tickets they link to.");
   });
@@ -87,6 +94,8 @@ describe("narrowingOf", () => {
 
   it("can't count a search that stopped short of its exact total, as GitHub's does at 1,000", () => {
     expect(narrowingOf({ ...matches, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    // Even when the ones they link to went over: hiding more or loading again can't complete the search.
+    expect(narrowingOf({ counted: "nodes", count: 9, more: true, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
   });
 
   it("can't count a search a site cut short", () => {
