@@ -59,7 +59,12 @@ export type LoadResult =
        * it. Not kept in the ticket cache.
        */
       overview?: RawSiteData[];
+      /** With a search cut short (`more`): what each site was asked, so a filter's values can be counted on the whole query. */
+      searches?: readonly SiteSearch[];
     } & OverCapCount);
+
+/** One site's search, as the loader sent it (the site's filter and what it could leave out included). */
+export type SiteSearch = Readonly<{ siteId: string; query: string }>;
 
 export type LoaderOptions = {
   /** The most tickets a load may draw: loaded tickets plus the ones they link to. */
@@ -94,6 +99,7 @@ class OverCap extends Error {
   constructor(
     readonly over: OverCapCount,
     readonly overview?: RawSiteData[],
+    readonly searches?: readonly SiteSearch[],
   ) {
     super(`${over.uncounted ? "At least " : over.more ? "More than " : ""}${over.count} tickets`);
   }
@@ -111,7 +117,7 @@ type SiteState = {
 type Ref = { siteId: string; key: string };
 
 /** One site's answer to a JQL load's search: the query it ran, what it returned, and its total where it says one. */
-type SiteSearch = Readonly<{ siteId: string; query: string; found: RawIssue[]; total: number | undefined }>;
+type SiteAnswer = SiteSearch & Readonly<{ found: RawIssue[]; total: number | undefined }>;
 
 /**
  * Fans out to the selected sites in parallel (at most N concurrent requests per site),
@@ -143,7 +149,13 @@ export class MultiSiteLoader {
     } catch (e) {
       run.throwIfAborted();
       if (e instanceof OverCap)
-        return { kind: "overCap", ...e.over, ...(e.overview ? { overview: e.overview } : {}), errors: run.errorList() };
+        return {
+          kind: "overCap",
+          ...e.over,
+          ...(e.overview ? { overview: e.overview } : {}),
+          ...(e.searches ? { searches: e.searches } : {}),
+          errors: run.errorList(),
+        };
       throw e;
     }
     run.finish();
@@ -254,7 +266,7 @@ class LoadRun {
     accounts: Readonly<Record<string, AssigneeAccounts>> = {},
   ): Promise<void> {
     const searched = await Promise.all(
-      [...this.states.values()].map(async ({ site }): Promise<SiteSearch | "no query" | "failed"> => {
+      [...this.states.values()].map(async ({ site }): Promise<SiteAnswer | "no query" | "failed"> => {
         const isGitHub = siteKindOf(site) === "github";
         const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
         if (!q) {
@@ -315,6 +327,7 @@ class LoadRun {
           ...(about === undefined ? {} : { about }),
         },
         await this.overviewOf(done),
+        more || anyShort ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
       );
     }
     try {
@@ -336,7 +349,12 @@ class LoadRun {
       // Over with the tickets they link to: the filters can still count, and narrow, what the search found.
       // A site cut short still is, so the UI says the search is incomplete rather than offering to narrow it.
       if (e instanceof OverCap && !e.overview)
-        throw new OverCap({ ...e.over, ...(anyShort ? { short: true } : {}) }, await this.overviewOf(done));
+        throw new OverCap(
+          { ...e.over, ...(anyShort ? { short: true } : {}) },
+          await this.overviewOf(done),
+          // With a site cut short, the sites count the filters' values over the whole query.
+          anyShort ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
+        );
       throw e;
     }
   }
@@ -418,7 +436,7 @@ class LoadRun {
    * About how many tickets the searches match: the sites' own estimate for any that had more than
    * was searched, the rest as found. Undefined when a site couldn't say (an estimate is only a nicety).
    */
-  private async estimate(searched: readonly SiteSearch[]): Promise<number | undefined> {
+  private async estimate(searched: readonly SiteAnswer[]): Promise<number | undefined> {
     try {
       const counts = await Promise.all(
         searched.map((s) =>
@@ -436,7 +454,7 @@ class LoadRun {
   }
 
   /** Whether a site's search stopped before all it matched: past its total, or (with none) past `maxOverview`. */
-  private isShort({ found, total }: SiteSearch): boolean {
+  private isShort({ found, total }: SiteAnswer): boolean {
     return total === undefined ? found.length > this.maxOverview : total > found.length;
   }
 

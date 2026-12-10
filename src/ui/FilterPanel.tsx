@@ -1,5 +1,7 @@
-import { useId, type ReactElement } from "react";
+import { useEffect, useId, useState, type ReactElement } from "react";
 import type { ServerFilterValues } from "../data/filterValues";
+import type { CountField, ValueCounts } from "../data/valueCounts";
+import type { ValueCounter } from "../state/useValueCounts";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import {
   hasIssueFilters,
@@ -31,6 +33,9 @@ const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "un
 /** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
 type Option = [value: string, count: number | null];
 
+/** Counting a menu's values on the whole query: asked for each time the menu opens. */
+type Counting = Readonly<{ counts: ValueCounts | undefined; estimated: boolean; onOpen: (values: string[]) => void }>;
+
 /** The options, then the values only the sites have (not counted), in the order given. */
 const withValues = (options: readonly Option[], values: readonly string[]): Option[] => {
   const listed = new Set(options.map(([v]) => v));
@@ -42,6 +47,21 @@ function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): 
   const counts = new Map<string, number>();
   for (const n of nodes) counts.set(valueOf(n), (counts.get(valueOf(n)) ?? 0) + 1);
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+}
+
+/** The sites' count of a value where they gave one (its own entry only); else what the tickets searched have. */
+export const shownCount = (counts: ValueCounts | undefined, value: string, searched: number | null): number | null =>
+  (counts && Object.hasOwn(counts, value) ? counts[value] : undefined) ?? searched;
+
+/** What a menu's counts are: the sites' for the whole query, where they gave one; else the tickets searched. */
+export function countNote(counts: ValueCounts | undefined, values: readonly string[], estimated: boolean): string {
+  if (!counts) return "Counting on the sites…";
+  const counted = values.filter((v) => typeof counts[v] === "number").length;
+  const wholeQuery = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
+  if (counted === values.length) return wholeQuery;
+  return counted === 0
+    ? "Counted from the tickets searched: the sites couldn't count these"
+    : `${wholeQuery}, where they could; the rest from the tickets searched`;
 }
 
 /**
@@ -90,18 +110,28 @@ function FilterMenu({
   hidden,
   onHidden,
   display = (v) => v,
+  counting,
 }: {
   label: string;
   options: readonly Option[];
   hidden: readonly string[];
   onHidden: (next: string[]) => void;
   display?: (value: string) => string;
+  /** Counting the values on the whole query: asked for each time the menu opens. */
+  counting?: Counting;
 }): ReactElement {
+  const [opened, setOpened] = useState(false);
   // A hidden value no ticket has (a load narrowed by it left them out) stays listed, so it can be shown again.
   const listed: readonly Option[] = [...options, ...hidden.filter((h) => !options.some(([v]) => v === h)).map((h): Option => [h, 0])];
   const hiddenHere = listed.filter(([v]) => hidden.includes(v)).length;
   // Esc and a click elsewhere close it, as the other menus do, so opening one closes the rest.
   const { ref, onKeyDown } = useDetailsMenu();
+  // A counter that arrives (a new search), or values that do, while the menu is open are asked then;
+  // the counter ignores an ask with nothing new.
+  const onOpen = counting?.onOpen;
+  useEffect(() => {
+    if (onOpen && ref.current?.open) onOpen(listed.map(([v]) => v));
+  });
   return (
     <details
       className="filter-menu"
@@ -111,10 +141,13 @@ function FilterMenu({
       // with exclusive <details> use the shared name; onToggle covers the rest.
       name="filter-menu"
       onToggle={(e) => {
-        const opened = e.currentTarget;
-        if (!opened.open) return;
+        const menu = e.currentTarget;
+        if (!menu.open) return;
         for (const other of document.querySelectorAll<HTMLDetailsElement>("details.filter-menu[open]"))
-          if (other !== opened) other.open = false;
+          if (other !== menu) other.open = false;
+        // Every opening asks: the counter counts what's new, so a later search (or value) is counted too.
+        counting?.onOpen(listed.map(([v]) => v));
+        setOpened(true);
       }}
     >
       <summary>
@@ -124,25 +157,37 @@ function FilterMenu({
       </summary>
       <fieldset className="popover">
         <legend className="sr-only">{label} to show</legend>
-        {listed.map(([value, count]) => (
-          <label key={value} className="check">
-            <input
-              type="checkbox"
-              checked={!hidden.includes(value)}
-              onChange={() => {
-                onHidden(toggled(hidden, value));
-              }}
-            />
-            <span className="filter-menu-value">{display(value)}</span>
-            {count === null ? (
-              <span className="muted small" title="None of the tickets counted">
-                –
-              </span>
-            ) : (
-              <span className="muted small">{count}</span>
+        {counting && opened && (
+          <p className="muted small filter-menu-note" role="status">
+            {countNote(
+              counting.counts,
+              listed.map(([v]) => v),
+              counting.estimated,
             )}
-          </label>
-        ))}
+          </p>
+        )}
+        {listed.map(([value, searchedCount]) => {
+          const count = shownCount(counting?.counts, value, searchedCount);
+          return (
+            <label key={value} className="check">
+              <input
+                type="checkbox"
+                checked={!hidden.includes(value)}
+                onChange={() => {
+                  onHidden(toggled(hidden, value));
+                }}
+              />
+              <span className="filter-menu-value">{display(value)}</span>
+              {count === null ? (
+                <span className="muted small" title="None of the tickets counted">
+                  –
+                </span>
+              ) : (
+                <span className="muted small">{count}</span>
+              )}
+            </label>
+          );
+        })}
       </fieldset>
     </details>
   );
@@ -217,6 +262,7 @@ export function FilterPanel({
   impliedLinks,
   loadedWithFilters,
   serverValues,
+  valueCounter,
 }: {
   filters: Filters;
   onFilters: (f: Filters) => void;
@@ -232,6 +278,8 @@ export function FilterPanel({
   loadedWithFilters?: Readonly<{ onLoadAll: () => void }>;
   /** Set when `issues` are only the first tickets of a search cut short: the values the sites list, to offer the rest. */
   serverValues?: ServerFilterValues;
+  /** Set alongside `serverValues`: counts a filter's values on the whole query. */
+  valueCounter?: ValueCounter;
 }): ReactElement {
   const f = filters.issues;
   const setIssues = (patch: Partial<IssueFilters>): void => {
@@ -242,6 +290,20 @@ export function FilterPanel({
   const serverCategories = new Set(serverValues?.categories);
   const categories = CATEGORIES.filter((c) => byCategory.has(c) || serverCategories.has(c) || f.hiddenCategories.includes(c));
   const shown = issues.filter((n) => passesIssueFilters(n, f)).length;
+  // The category pills are always in view, so theirs are counted on the sites straight away.
+  const categoryKey = categories.join("|");
+  useEffect(() => {
+    if (categoryKey) valueCounter?.request("category", categoryKey.split("|"));
+  }, [valueCounter, categoryKey]);
+  const categoryCounts = valueCounter?.countsOf("category");
+  const counting = (field: CountField): Counting | undefined =>
+    valueCounter && {
+      counts: valueCounter.countsOf(field),
+      estimated: valueCounter.estimated,
+      onOpen: (values) => {
+        valueCounter.request(field, values);
+      },
+    };
   const impliedTipId = useId();
   const shownCount = useAnnounced<HTMLSpanElement>();
   return (
@@ -257,7 +319,8 @@ export function FilterPanel({
       )}
       {serverValues && (
         <p className="hint">
-          Counted from the {issues.length} tickets searched. Values marked – are on the sites, but none of those tickets have them.
+          Counted from the {issues.length} tickets searched{valueCounter ? ", until a menu's values are counted on the sites" : ""}. Values
+          marked – are on the sites, but none of those tickets have them.
         </p>
       )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
@@ -271,12 +334,14 @@ export function FilterPanel({
               setIssues({ hiddenCategories: toggled(f.hiddenCategories, c) });
             }}
           >
-            {CATEGORY_LABEL[c]} <span className="status-toggle-count">{byCategory.get(c) ?? (serverCategories.has(c) ? "–" : 0)}</span>
+            {CATEGORY_LABEL[c]}{" "}
+            <span className="status-toggle-count">{categoryCounts?.[c] ?? byCategory.get(c) ?? (serverCategories.has(c) ? "–" : 0)}</span>
           </button>
         ))}
       </div>
       <FilterMenu
         label="Status"
+        counting={counting("status")}
         options={byStatus(issues, serverValues?.statuses)}
         hidden={f.hiddenStatuses}
         onHidden={(hiddenStatuses) => {
@@ -285,6 +350,7 @@ export function FilterPanel({
       />
       <FilterMenu
         label="Type"
+        counting={counting("type")}
         options={withValues(
           tally(issues, (n) => n.issueType),
           serverValues?.types ?? [],
@@ -296,6 +362,7 @@ export function FilterPanel({
       />
       <FilterMenu
         label="Assignee"
+        counting={counting("assignee")}
         options={tally(issues, (n) => n.assigneeName ?? UNASSIGNED)}
         hidden={f.hiddenAssignees}
         onHidden={(hiddenAssignees) => {
@@ -305,6 +372,7 @@ export function FilterPanel({
       />
       <FilterMenu
         label="Priority"
+        counting={counting("priority")}
         options={byPriority(issues, serverValues?.priorities)}
         hidden={f.hiddenPriorities}
         onHidden={(hiddenPriorities) => {

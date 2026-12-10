@@ -177,6 +177,17 @@ describe("MultiSiteLoader", () => {
       expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false, short: true });
     });
 
+    it("says what each site was asked, so the filters can count the values it didn't return", async () => {
+      const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({
+        kind: "overCap",
+        searches: [
+          { siteId: "acme", query: "project in (CORE, WEB)" },
+          { siteId: "partner", query: "project in (PAY, CORE)" },
+        ],
+      });
+    });
+
     it("loads what it returned when the total fits, saying the site's tickets are incomplete", async () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
       if (res.kind !== "ok") throw new Error("expected ok");
@@ -198,6 +209,9 @@ describe("MultiSiteLoader", () => {
     it("still says it stopped short when its tickets fit but the ones they link to go over", async () => {
       const res = await new MultiSiteLoader(shortOf(6), { maxNodes: 17 + 6 }).load({ mode: "jql", jql: "" }, selected, sites);
       expect(res).toMatchObject({ kind: "overCap", counted: "nodes", short: true });
+      // With the searches, so the filters can count the whole query's values on the sites.
+      if (res.kind !== "overCap") return;
+      expect(res.searches?.map((s) => s.siteId)).toEqual(["acme", "partner"]);
     });
   });
 
@@ -393,6 +407,29 @@ describe("MultiSiteLoader", () => {
     const nodes = buildGraph({ sites, data: res.data }).nodes.filter((n) => !n.ghost);
     expect(nodes.some((n) => n.assigneeName === undefined)).toBe(true);
     expect(nodes.some((n) => n.assigneeName === "Priya Raman")).toBe(false);
+  });
+
+  it("says what each site was asked when a search is cut short, so its values can be counted on the whole query", async () => {
+    const cut = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 10 }).load(
+      { mode: "jql", jql: "statusCategory != Done" },
+      selected,
+      sites,
+    );
+    expect(cut).toMatchObject({
+      kind: "overCap",
+      more: true,
+      searches: [
+        { siteId: "acme", query: "(project in (CORE, WEB)) AND (statusCategory != Done)" },
+        { siteId: "partner", query: "(project in (PAY, CORE)) AND (statusCategory != Done)" },
+      ],
+    });
+    const whole = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(whole).toMatchObject({ kind: "overCap", more: false });
+    expect(whole).not.toHaveProperty("searches");
   });
 
   it("refuses to load more than the node cap, counting ghosts", async () => {
