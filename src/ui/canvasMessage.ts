@@ -13,6 +13,7 @@ export function noSitesShown(sites: readonly SiteConfig[]): "none" | "all off" |
 export function overCapHeadline(over: OverCapCount): string {
   const n = over.count.toLocaleString();
   if (over.counted === "nodes") return `Too many tickets: ${n}+ with the tickets they link to.`;
+  if (over.uncounted) return `Too many tickets: at least ${n} match.`;
   return over.more ? `Too many tickets: more than ${n} match.` : `Too many tickets: ${n} match.`;
 }
 

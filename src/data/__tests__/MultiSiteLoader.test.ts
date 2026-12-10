@@ -196,13 +196,26 @@ describe("MultiSiteLoader", () => {
     expect(res.overview?.map((d) => d.issues.length)).toEqual([11]);
   });
 
-  it("counts a query over the cap as more than the sites that answered when another site's search fails", async () => {
+  it("counts a query over the cap as at least the sites that answered when another site's search fails", async () => {
     const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"])), { maxNodes: 10 }).load(
       { mode: "jql", jql: "" },
       selected,
       sites,
     );
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: true, errors: [{ siteId: "partner" }] });
+    expect(res).toMatchObject({
+      kind: "overCap",
+      counted: "matches",
+      count: 17,
+      more: true,
+      uncounted: true,
+      errors: [{ siteId: "partner" }],
+    });
+    const whole = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(whole).not.toHaveProperty("uncounted");
   });
 
   it("counts a query over the cap exactly when another site has no query to run", async () => {

@@ -31,7 +31,15 @@ export type SiteError = { siteId: string; message: string; incomplete?: true };
  * site's search returned fewer tickets than its exact total (GitHub's stops at 1,000), so the count
  * holds but what was found can't be narrowed.
  */
-export type OverCapCount = Readonly<{ counted: "matches" | "nodes"; count: number; more: boolean; short?: true }>;
+export type OverCapCount = Readonly<{
+  counted: "matches" | "nodes";
+  count: number;
+  /** The count is short of the query's: a site had more, or went uncounted. */
+  more: boolean;
+  /** A site's search failed, so went uncounted: it may have matched none, so the count is at least, not more than. */
+  uncounted?: true;
+  short?: true;
+}>;
 
 export type LoadResult =
   | { kind: "ok"; data: RawSiteData[]; errors: SiteError[] }
@@ -79,7 +87,7 @@ class OverCap extends Error {
     readonly over: OverCapCount,
     readonly overview?: RawSiteData[],
   ) {
-    super(`${over.more ? "More than " : ""}${over.count} tickets`);
+    super(`${over.uncounted ? "At least " : over.more ? "More than " : ""}${over.count} tickets`);
   }
 }
 
@@ -261,9 +269,16 @@ class LoadRun {
     const kept = sized.map((s) => ({ ...s, found: more ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
+    const uncounted = searched.includes("failed");
     if (count > this.maxNodes || more)
       throw new OverCap(
-        { counted: "matches", count, more: more || searched.includes("failed"), ...(anyShort ? { short: true } : {}) },
+        {
+          counted: "matches",
+          count,
+          more: more || uncounted,
+          ...(uncounted ? { uncounted: true } : {}),
+          ...(anyShort ? { short: true } : {}),
+        },
         await this.overviewOf(done),
       );
     try {
