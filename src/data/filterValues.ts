@@ -49,7 +49,8 @@ function blankQuoted(jql: string): string {
   return out;
 }
 
-const PROJECT_CLAUSE = /\bproject\s*(?:=\s*(["']?)([\w]+)\1|in\s*\(([^)]*)\))/i;
+/** A `project = KEY` or `project in (...)` clause, matched where quoted values are blanked. */
+const PROJECT_CLAUSE = /\bproject\s*(?:=\s*(?:"[^"]*"|'[^']*'|\w+)|in\s*\([^)]*\))/gi;
 
 /**
  * The project keys a JQL search names in `project = KEY` or `project in (KEY, ...)` (bare, or in either quotes), anywhere in it
@@ -57,12 +58,19 @@ const PROJECT_CLAUSE = /\bproject\s*(?:=\s*(["']?)([\w]+)\1|in\s*\(([^)]*)\))/i;
  */
 export function projectsNamedIn(jql: string): string[] {
   const keys = new Set<string>();
-  // Found where quoted values are blanked (so `summary ~ "project = X"` isn't a clause), read from `jql`.
-  for (const found of blankQuoted(jql).matchAll(/\bproject\s*(?:=\s*(?:"[^"]*"|'[^']*'|\w+)|in\s*\([^)]*\))/gi)) {
-    const m = PROJECT_CLAUSE.exec(jql.slice(found.index, found.index + found[0].length));
-    if (!m) continue;
-    // One key (group 2) or a list (group 3): join leaves out the group that didn't match.
-    for (const raw of [m[2], m[3]].join(",").split(",")) {
+  // Found where quoted values are blanked (so `summary ~ "project = X"` isn't a clause, and a ")" or
+  // "," inside a quoted name ends nothing), and read from `jql` at the same places.
+  const blanked = blankQuoted(jql);
+  for (const found of blanked.matchAll(PROJECT_CLAUSE)) {
+    const start = found.index;
+    const clause = found[0];
+    const open = clause.indexOf("(");
+    // One key after "=", or the list between the parentheses, split at the commas outside quotes.
+    const [from, to] = open === -1 ? [clause.indexOf("=") + 1, clause.length] : [open + 1, clause.length - 1];
+    let at = from;
+    for (const piece of clause.slice(from, to).split(",")) {
+      const raw = jql.slice(start + at, start + at + piece.length);
+      at += piece.length + 1;
       const key = raw
         .trim()
         .replace(/^(["'])(.*)\1$/, "$2")

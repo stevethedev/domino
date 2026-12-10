@@ -19,14 +19,20 @@ export const presetById = (id: string | undefined): JqlPreset => JQL_PRESETS.fin
 
 const ORDER_BY = /^order\s+by\s/i;
 
-/** The JQL split at its ORDER BY, found outside quoted text (where a backslash escapes the next character). */
+/**
+ * The JQL split at its ORDER BY, found outside quoted text (in `"` or `'`, where a backslash escapes
+ * the next character and the other quote is just a character).
+ */
 function splitOrderBy(jql: string): [where: string, orderBy: string] {
   const t = jql.trim();
-  let quote = false;
+  // The quote that opened the string we're in, if any.
+  let quote: string | null = null;
   for (let i = 0; i < t.length; i++) {
-    if (quote && t[i] === "\\") i++;
-    else if (t[i] === '"') quote = !quote;
-    else if (!quote && (i === 0 || /\s/.test(t[i - 1])) && ORDER_BY.test(t.slice(i))) return [t.slice(0, i).trim(), t.slice(i).trim()];
+    const c = t[i];
+    if (quote && c === "\\") i++;
+    else if (quote) quote = c === quote ? null : quote;
+    else if (c === '"' || c === "'") quote = c;
+    else if ((i === 0 || /\s/.test(t[i - 1])) && ORDER_BY.test(t.slice(i))) return [t.slice(0, i).trim(), t.slice(i).trim()];
   }
   return [t, ""];
 }

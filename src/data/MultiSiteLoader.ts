@@ -305,9 +305,12 @@ class LoadRun {
     const sized = done.map((s) => ({ ...s, returned: s.found.length, short: this.isShort(s) }));
     const anyShort = sized.some((s) => s.short);
     const filtering = narrow !== undefined && hasIssueFilters(narrow);
-    // The filters narrow only a complete search: with a site short, they can't say what the rest would show.
-    const more = sized.some((s) => s.short && s.total === undefined) || (anyShort && filtering);
-    const kept = sized.map((s) => ({ ...s, found: more ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
+    // A site short of a total it didn't say has more than was counted.
+    const more = sized.some((s) => s.short && s.total === undefined);
+    // The filters narrow only a complete search: with a site short, they can't say what the rest would
+    // show, so all it returned loads (when that fits), the site saying it's incomplete.
+    const unnarrowable = more || (anyShort && filtering);
+    const kept = sized.map((s) => ({ ...s, found: unnarrowable ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
     const uncounted = searched.includes("failed");
@@ -346,7 +349,12 @@ class LoadRun {
       // Over with the tickets they link to: the filters can still count, and narrow, what the search found.
       // A site cut short still is, so the UI says the search is incomplete rather than offering to narrow it.
       if (e instanceof OverCap && !e.overview)
-        throw new OverCap({ ...e.over, ...(anyShort ? { short: true } : {}) }, await this.overviewOf(done));
+        throw new OverCap(
+          { ...e.over, ...(anyShort ? { short: true } : {}) },
+          await this.overviewOf(done),
+          // With a site cut short, the sites count the filters' values over the whole query.
+          anyShort ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
+        );
       throw e;
     }
   }
