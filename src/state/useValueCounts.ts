@@ -23,6 +23,13 @@ export function valuesToCount(counted: ReadonlySet<string> | undefined, values: 
   return [...new Set([...(counted ?? []), ...values])];
 }
 
+/** A count again over `prev`: where it failed for a value counted before, the earlier count stays. */
+export function keepCounted(prev: ValueCounts | undefined, next: ValueCounts): ValueCounts {
+  return Object.fromEntries(
+    Object.entries(next).map(([value, n]) => [value, n ?? (prev && Object.hasOwn(prev, value) ? prev[value] : null) ?? null]),
+  );
+}
+
 /**
  * Counts filter values on the whole query, per filter, when asked for (a menu opening): undefined
  * when there are no `searches` to count on. A new search starts over, and drops counts still
@@ -68,12 +75,16 @@ export function useValueCounts(
       const ask = new Set(toCount);
       asked.current.fields.set(field, ask);
       const { source: src, sites: s, accounts: a } = latest.current;
+      // A count for another search, or for an ask superseded by one with more values, is skipped.
       const run = (count: () => Promise<number | null>): Promise<number | null> =>
-        limit(() => (current.current === searches ? count() : Promise.resolve(null)));
+        limit(() => (current.current === searches && asked.current.fields.get(field) === ask ? count() : Promise.resolve(null)));
       void countValues(src, searches, s, field, toCount, a, run).then((result) => {
         if (current.current !== searches) return; // the search changed, or the counter went away
         if (asked.current.fields.get(field) !== ask) return; // asked again with more values since
-        setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
+        setCounts((cur) => {
+          const byField = cur.for === searches ? cur.byField : {};
+          return { for: searches, byField: { ...byField, [field]: keepCounted(byField[field], result) } };
+        });
       });
     },
     [searches, limit],
