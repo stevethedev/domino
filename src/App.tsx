@@ -336,10 +336,10 @@ function Shell(): ReactElement {
     narrowingLookup.current++;
     setLookingUpHidden(false);
   }, [domino.scope, domino.selected, filters.issues]);
-  // Both buttons go away as the load starts: keep focus in reach, on the first filter (or the
-  // Display section's toggle while it's folded away), as Clear filters does.
-  const focusDisplay = (): void => {
-    focusFirst('[aria-label="Statuses to show"] button', '[data-section="display"] .sb-toggle');
+  // Both buttons go away as the load starts: keep focus in reach on the Display section's toggle,
+  // which stays while the filters' own buttons (made from the tickets shown) can go with the tickets.
+  const focusDisplayToggle = (): void => {
+    document.querySelector<HTMLElement>('[data-section="display"] .sb-toggle')?.focus();
   };
   const loadNarrowed = (): void => {
     if (!queryScope || lookingUpHidden) return;
@@ -361,14 +361,14 @@ function Shell(): ReactElement {
         const { narrowAccounts: _old, ...base } = queryScope;
         domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
         // Unless the lookup gave the user time to move on: their focus stays where they put it.
-        if (document.activeElement === clicked) focusDisplay();
+        if (document.activeElement === clicked) focusDisplayToggle();
       });
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {
     if (!loadedNarrowed) return;
     domino.applyScope({ mode: "jql", jql: loadedNarrowed.jql, ...(loadedNarrowed.github ? { github: loadedNarrowed.github } : {}) });
-    focusDisplay();
+    focusDisplayToggle();
   };
   // Ghosts too: they show a type letter as well.
   const issueTypes = useMemo(() => graph.nodes.map((n) => n.issueType), [graph]);
@@ -984,8 +984,9 @@ function Shell(): ReactElement {
             hiddenByFilters={loadedIssues.length > 0 && !loadedIssues.some((n) => onScreenUids.has(n.uid)) ? loadedIssues.length : 0}
             onClearFilters={() => {
               setFilters({ ...filters, issues: NO_ISSUE_FILTERS });
-              // The message (and this button) goes away.
-              focusDisplay();
+              // The message (and this button) goes away: keep focus in reach, on the first filter
+              // (or the Display section's toggle while it's folded away).
+              focusFirst('[aria-label="Statuses to show"] button', '[data-section="display"] .sb-toggle');
             }}
           />
           <Toast toast={toast} onDismiss={dismissToast} />
