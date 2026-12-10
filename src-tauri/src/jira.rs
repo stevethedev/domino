@@ -54,8 +54,9 @@ pub(crate) fn is_user_query(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 255
 }
 
-/// The JQL before any `ORDER BY` outside quoted text, where a backslash escapes the next character
-/// (any whitespace around the keywords, like the TS `combineJql`).
+/// The JQL before any `ORDER BY` outside quoted text (in `"` or `'`, where a backslash escapes the
+/// next character and the other quote is just a character), with any whitespace around the keywords,
+/// like the TS `combineJql`.
 pub(crate) fn strip_order_by(jql: &str) -> &str {
     let bytes = jql.as_bytes();
     let is_ws = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_whitespace);
@@ -66,19 +67,21 @@ pub(crate) fn strip_order_by(jql: &str) -> &str {
         }
         i
     };
-    let (mut quote, mut escaped) = (false, false);
+    // The quote that opened the string we're in, if any.
+    let (mut quote, mut escaped) = (None::<u8>, false);
     for (i, &b) in bytes.iter().enumerate() {
         if escaped {
             escaped = false;
             continue;
         }
-        match b {
-            b'\\' if quote => escaped = true,
-            b'"' => quote = !quote,
+        match (quote, b) {
+            (Some(_), b'\\') => escaped = true,
+            (Some(q), _) if b == q => quote = None,
+            (None, b'"' | b'\'') => quote = Some(b),
             _ => {}
         }
         let starts_clause = i == 0 || is_ws(i - 1);
-        if quote || !starts_clause || !at_word(i, b"order") {
+        if quote.is_some() || !starts_clause || !at_word(i, b"order") {
             continue;
         }
         let by = skip_ws(i + 5);
@@ -130,6 +133,9 @@ mod tests {
         let quoted = r#"project = CORE AND summary ~ "please order by rank""#;
         assert_eq!(strip_order_by(quoted), quoted);
         assert_eq!(strip_order_by(r#"summary ~ "a \" order by x" ORDER BY rank"#), r#"summary ~ "a \" order by x""#);
+        // A single-quoted string too, where a double quote is just a character.
+        assert_eq!(strip_order_by(r#"status = 'Needs 12" bolt' ORDER BY updated"#), r#"status = 'Needs 12" bolt'"#);
+        assert_eq!(strip_order_by("summary ~ 'please order by rank'"), "summary ~ 'please order by rank'");
     }
 
     #[test]
