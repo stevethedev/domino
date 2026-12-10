@@ -3,7 +3,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
-import { assigneeAccountsOf } from "./data/narrowQuery";
+import { assigneeAccountsOf, type AssigneeAccounts } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
 import { collapseEpics, summaryUid } from "./graph/collapse";
@@ -141,6 +141,7 @@ export function App(): ReactElement {
 
 /** About how many tickets a site's search matches (the query editor's live count). */
 const NO_SITES: readonly SiteConfig[] = [];
+const NO_ACCOUNTS: Readonly<Record<string, AssigneeAccounts>> = {};
 const countQuery = (siteId: string, query: string): Promise<number> => jiraSource.countByJql(siteId, query);
 
 function Shell(): ReactElement {
@@ -300,33 +301,23 @@ function Shell(): ReactElement {
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
-  // Each assignee's Jira account ids, so the sites can count tickets by assignee too.
-  const countAccounts = useMemo(
-    () =>
-      cutShort
-        ? assigneeAccountsOf(
-            cutShort.nodes,
-            [...new Set(cutShort.nodes.flatMap((n) => n.assigneeName ?? []))],
-            domino.config?.sites ?? NO_SITES,
-          )
-        : {},
-    [cutShort, domino.config],
-  );
+  // No assignee account ids: those on the searched tickets may miss another account with the same
+  // name, which the filters would count under it, so named assignees count from what was searched.
   const valueCounter = useValueCounts(
     jiraSource,
     cutShort && overCap?.searches,
     domino.config?.sites ?? NO_SITES,
-    countAccounts,
+    NO_ACCOUNTS,
     cutShort?.nodes ?? NO_NODES,
   );
   const narrowing = overCap
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);
   const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
-  // Both buttons go away as the load starts: keep focus in reach, on the first filter (or the
-  // Display section's toggle while it's folded away), as Clear filters does.
-  const focusDisplay = (): void => {
-    focusFirst('[aria-label="Statuses to show"] button', '[data-section="display"] .sb-toggle');
+  // Both buttons go away as the load starts: keep focus in reach on the Display section's toggle,
+  // which stays while the filters' own buttons (made from the tickets shown) can go with the tickets.
+  const focusDisplayToggle = (): void => {
+    document.querySelector<HTMLElement>('[data-section="display"] .sb-toggle')?.focus();
   };
   const loadNarrowed = (): void => {
     if (!queryScope) return;
@@ -339,13 +330,13 @@ function Shell(): ReactElement {
     );
     const { narrowAccounts: _old, ...base } = queryScope;
     domino.applyScope({ ...base, narrow: filters.issues, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
-    focusDisplay();
+    focusDisplayToggle();
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {
     if (!loadedNarrowed) return;
     domino.applyScope({ mode: "jql", jql: loadedNarrowed.jql, ...(loadedNarrowed.github ? { github: loadedNarrowed.github } : {}) });
-    focusDisplay();
+    focusDisplayToggle();
   };
   // Ghosts too: they show a type letter as well.
   const issueTypes = useMemo(() => graph.nodes.map((n) => n.issueType), [graph]);
@@ -960,8 +951,9 @@ function Shell(): ReactElement {
             hiddenByFilters={loadedIssues.length > 0 && !loadedIssues.some((n) => onScreenUids.has(n.uid)) ? loadedIssues.length : 0}
             onClearFilters={() => {
               setFilters({ ...filters, issues: NO_ISSUE_FILTERS });
-              // The message (and this button) goes away.
-              focusDisplay();
+              // The message (and this button) goes away: keep focus in reach, on the first filter
+              // (or the Display section's toggle while it's folded away).
+              focusFirst('[aria-label="Statuses to show"] button', '[data-section="display"] .sb-toggle');
             }}
           />
           <Toast toast={toast} onDismiss={dismissToast} />
