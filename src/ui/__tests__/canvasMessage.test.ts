@@ -3,7 +3,7 @@ import type { SiteConfig } from "../../config/types";
 import { issueNode } from "../../graph/buildGraph";
 import { issue } from "../../graph/__tests__/helpers";
 import { NO_ISSUE_FILTERS } from "../../graph/visible";
-import { narrowingOf, noSitesShown, overCapHeadline } from "../canvasMessage";
+import { isCutShort, narrowingOf, noSitesShown, overCapHeadline } from "../canvasMessage";
 
 const site = (id: string, enabled: boolean): SiteConfig => ({
   id,
@@ -44,6 +44,18 @@ describe("overCapHeadline", () => {
 
   it("counts linked tickets when they're what went over", () => {
     expect(overCapHeadline({ counted: "nodes", count: 312, more: true })).toBe("Too many tickets: 312+ with the tickets they link to.");
+  });
+});
+
+describe("isCutShort", () => {
+  it("is a search that counted only its first tickets: past the overview limit, or short of its exact total", () => {
+    const matches = { counted: "matches" as const, count: 1500, more: false };
+    expect(isCutShort(matches)).toBe(false);
+    expect(isCutShort({ ...matches, more: true })).toBe(true);
+    expect(isCutShort({ ...matches, short: true })).toBe(true); // GitHub's 1,000 of 1,500
+    expect(isCutShort({ counted: "nodes", count: 30, more: true })).toBe(false);
+    // Short of its total even when it was the links that went over.
+    expect(isCutShort({ counted: "nodes", count: 30, more: true, short: true })).toBe(true);
   });
 });
 

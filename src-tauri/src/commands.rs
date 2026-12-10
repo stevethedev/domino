@@ -254,6 +254,12 @@ pub(crate) async fn fetch_statuses(state: State<'_, AppState>, site_id: String) 
     state.backend().statuses(&site).await
 }
 
+#[tauri::command]
+pub(crate) async fn fetch_project_statuses(state: State<'_, AppState>, site_id: String, project: String) -> Result<Value, String> {
+    let site = state.jira_site(&site_id)?;
+    state.backend().project_statuses(&site, &project).await
+}
+
 /// How many issues and pull requests a GitHub search matches (the site's filter is already in `query`).
 #[tauri::command]
 pub(crate) async fn gh_count(state: State<'_, AppState>, site_id: String, query: String) -> Result<u64, String> {

@@ -1,4 +1,5 @@
 import { useId, type ReactElement } from "react";
+import type { ServerFilterValues } from "../data/filterValues";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import {
   hasIssueFilters,
@@ -27,8 +28,17 @@ const LINK_ROWS: { key: keyof LinkFilters; label: string; sample: string }[] = [
 const CATEGORY_LABEL: Record<StatusCategory, string> = { todo: "To Do", inprogress: "In Progress", done: "Done", unknown: "Unknown" };
 const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "unknown"];
 
+/** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
+type Option = [value: string, count: number | null];
+
+/** The options, then the values only the sites have (not counted), in the order given. */
+const withValues = (options: readonly Option[], values: readonly string[]): Option[] => {
+  const listed = new Set(options.map(([v]) => v));
+  return [...options, ...values.filter((v) => !listed.has(v)).map((v): Option => [v, null])];
+};
+
 /** Values present in the loaded issues, most common first, with how many issues have each. */
-function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): [string, number][] {
+function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): Option[] {
   const counts = new Map<string, number>();
   for (const n of nodes) counts.set(valueOf(n), (counts.get(valueOf(n)) ?? 0) + 1);
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
@@ -38,27 +48,37 @@ function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): 
  * Priority options in the sites' own order, most severe first (by a name's highest rank on any
  * site), then any whose order didn't load by how common they are, then issues with no priority.
  */
-export function byPriority(issues: readonly GraphNode[]): [string, number][] {
+export function byPriority(issues: readonly GraphNode[], more: ServerFilterValues["priorities"] = []): Option[] {
   const ranks = new Map<string, number>();
-  for (const { priority: p } of issues) {
-    if (p?.rank !== undefined) ranks.set(p.name, Math.min(p.rank, ranks.get(p.name) ?? Infinity));
-  }
+  const rank = (name: string, r: number): void => {
+    ranks.set(name, Math.min(r, ranks.get(name) ?? Infinity));
+  };
+  for (const { priority: p } of issues) if (p?.rank !== undefined) rank(p.name, p.rank);
+  for (const p of more) rank(p.name, p.rank);
   // Tiers: ranked by the sites, unranked, then no priority. `tally` already put each tier in count order.
   const tier = (name: string): number => (name === NO_PRIORITY ? 2 : ranks.has(name) ? 0 : 1);
-  return tally(issues, (n) => n.priority?.name ?? NO_PRIORITY).sort(
-    ([a], [b]) => tier(a) - tier(b) || (ranks.get(a) ?? 0) - (ranks.get(b) ?? 0),
-  );
+  return withValues(
+    tally(issues, (n) => n.priority?.name ?? NO_PRIORITY),
+    more.map((p) => p.name),
+  ).sort(([a], [b]) => tier(a) - tier(b) || (ranks.get(a) ?? 0) - (ranks.get(b) ?? 0));
 }
 
 /**
  * Status options in category order (to do, in progress, done, unknown), most common first within each.
  * A name two sites put in different categories goes under the earlier one.
  */
-export function byStatus(issues: readonly GraphNode[]): [string, number][] {
+export function byStatus(issues: readonly GraphNode[], more: ServerFilterValues["statuses"] = []): Option[] {
   const rank = new Map<string, number>();
-  for (const n of issues) rank.set(n.statusName, Math.min(CATEGORIES.indexOf(n.statusCategory), rank.get(n.statusName) ?? Infinity));
+  const place = (name: string, category: StatusCategory): void => {
+    rank.set(name, Math.min(CATEGORIES.indexOf(category), rank.get(name) ?? Infinity));
+  };
+  for (const n of issues) place(n.statusName, n.statusCategory);
+  for (const s of more) place(s.name, s.category);
   // `tally` already put them in count order; a stable sort keeps it within each category.
-  return tally(issues, (n) => n.statusName).sort(([a], [b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
+  return withValues(
+    tally(issues, (n) => n.statusName),
+    more.map((s) => s.name),
+  ).sort(([a], [b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
 }
 
 const toggled = <T,>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
@@ -72,16 +92,13 @@ function FilterMenu({
   display = (v) => v,
 }: {
   label: string;
-  options: readonly [string, number][];
+  options: readonly Option[];
   hidden: readonly string[];
   onHidden: (next: string[]) => void;
   display?: (value: string) => string;
 }): ReactElement {
   // A hidden value no ticket has (a load narrowed by it left them out) stays listed, so it can be shown again.
-  const listed: readonly [string, number][] = [
-    ...options,
-    ...hidden.filter((h) => !options.some(([v]) => v === h)).map((h): [string, number] => [h, 0]),
-  ];
+  const listed: readonly Option[] = [...options, ...hidden.filter((h) => !options.some(([v]) => v === h)).map((h): Option => [h, 0])];
   const hiddenHere = listed.filter(([v]) => hidden.includes(v)).length;
   // Esc and a click elsewhere close it, as the other menus do, so opening one closes the rest.
   const { ref, onKeyDown } = useDetailsMenu();
@@ -117,7 +134,13 @@ function FilterMenu({
               }}
             />
             <span className="filter-menu-value">{display(value)}</span>
-            <span className="muted small">{count}</span>
+            {count === null ? (
+              <span className="muted small" title="None of the tickets counted">
+                –
+              </span>
+            ) : (
+              <span className="muted small">{count}</span>
+            )}
           </label>
         ))}
       </fieldset>
@@ -193,6 +216,7 @@ export function FilterPanel({
   issues,
   impliedLinks,
   loadedWithFilters,
+  serverValues,
 }: {
   filters: Filters;
   onFilters: (f: Filters) => void;
@@ -206,6 +230,8 @@ export function FilterPanel({
   impliedLinks: number;
   /** Set when the query was loaded with filters: what they hid then wasn't loaded, and showing it takes a load without them. */
   loadedWithFilters?: Readonly<{ onLoadAll: () => void }>;
+  /** Set when `issues` are only the first tickets of a search cut short: the values the sites list, to offer the rest. */
+  serverValues?: ServerFilterValues;
 }): ReactElement {
   const f = filters.issues;
   const setIssues = (patch: Partial<IssueFilters>): void => {
@@ -213,7 +239,8 @@ export function FilterPanel({
   };
   const byCategory = new Map(tally(issues, (n) => n.statusCategory));
   // Only categories something is in (or that are already hidden, so they can be shown again).
-  const categories = CATEGORIES.filter((c) => byCategory.has(c) || f.hiddenCategories.includes(c));
+  const serverCategories = new Set(serverValues?.categories);
+  const categories = CATEGORIES.filter((c) => byCategory.has(c) || serverCategories.has(c) || f.hiddenCategories.includes(c));
   const shown = issues.filter((n) => passesIssueFilters(n, f)).length;
   const impliedTipId = useId();
   const shownCount = useAnnounced<HTMLSpanElement>();
@@ -228,6 +255,11 @@ export function FilterPanel({
           </button>
         </p>
       )}
+      {serverValues && (
+        <p className="hint">
+          Counted from the {issues.length} tickets searched. Values marked – are on the sites, but none of those tickets have them.
+        </p>
+      )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
         {categories.map((c) => (
           <button
@@ -239,13 +271,13 @@ export function FilterPanel({
               setIssues({ hiddenCategories: toggled(f.hiddenCategories, c) });
             }}
           >
-            {CATEGORY_LABEL[c]} <span className="status-toggle-count">{byCategory.get(c) ?? 0}</span>
+            {CATEGORY_LABEL[c]} <span className="status-toggle-count">{byCategory.get(c) ?? (serverCategories.has(c) ? "–" : 0)}</span>
           </button>
         ))}
       </div>
       <FilterMenu
         label="Status"
-        options={byStatus(issues)}
+        options={byStatus(issues, serverValues?.statuses)}
         hidden={f.hiddenStatuses}
         onHidden={(hiddenStatuses) => {
           setIssues({ hiddenStatuses });
@@ -253,7 +285,10 @@ export function FilterPanel({
       />
       <FilterMenu
         label="Type"
-        options={tally(issues, (n) => n.issueType)}
+        options={withValues(
+          tally(issues, (n) => n.issueType),
+          serverValues?.types ?? [],
+        )}
         hidden={f.hiddenTypes}
         onHidden={(hiddenTypes) => {
           setIssues({ hiddenTypes });
@@ -270,7 +305,7 @@ export function FilterPanel({
       />
       <FilterMenu
         label="Priority"
-        options={byPriority(issues)}
+        options={byPriority(issues, serverValues?.priorities)}
         hidden={f.hiddenPriorities}
         onHidden={(hiddenPriorities) => {
           setIssues({ hiddenPriorities });

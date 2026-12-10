@@ -33,6 +33,12 @@ export type Narrowing =
   | Readonly<{ kind: "incomplete" }>
   | Readonly<{ kind: "links" }>;
 
+/**
+ * A search over the cap that counted only its first tickets: short of its exact total (whatever went
+ * over), or past the overview limit (`more` on a `nodes` count means the links, not the search).
+ */
+export const isCutShort = (over: OverCapCount): boolean => over.short === true || (over.counted === "matches" && over.more);
+
 const HIDDEN_LISTS = [
   "hiddenCategories",
   "hiddenStatuses",
@@ -59,7 +65,7 @@ export function narrowingOf(
   // A search cut short can't be completed by hiding more and loading again, so it isn't `links`.
   if (over.counted === "nodes" && !over.short) return { kind: "links" };
   if (!hasIssueFilters(filters)) return { kind: "none" };
-  if (over.more || over.short || (over.searchedWith && showsMoreThan(filters, over.searchedWith))) return { kind: "incomplete" };
+  if (isCutShort(over) || (over.searchedWith && showsMoreThan(filters, over.searchedWith))) return { kind: "incomplete" };
   const count = overview.filter((n) => passesIssueFilters(n, filters)).length;
   return { kind: count <= maxTickets ? "fits" : "over", count };
 }

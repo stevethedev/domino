@@ -1,9 +1,10 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { limitsOf } from "./config/types";
+import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
 import { assigneeAccountsOf } from "./data/narrowQuery";
+import { useServerFilterValues } from "./state/useServerFilterValues";
 import { collapseEpics, summaryUid } from "./graph/collapse";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
@@ -54,7 +55,7 @@ import { BrandMark } from "./ui/BrandMark";
 import { ISSUE_DETAIL_ID, TypeKey } from "./ui/IssueCard";
 import { IssueDetail, type IssueDetailData } from "./ui/IssueDetail";
 import { ConfigProblemBanner } from "./ui/ConfigProblemBanner";
-import { narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
+import { isCutShort, narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
 import { Toast, type ToastMessage } from "./ui/Toast";
 import { focusFirst } from "./ui/focusFirst";
 import { FocusRequestContext, focusRequest, type FocusRequest } from "./ui/focusRequest";
@@ -138,6 +139,7 @@ export function App(): ReactElement {
 }
 
 /** About how many tickets a site's search matches (the query editor's live count). */
+const NO_SITES: readonly SiteConfig[] = [];
 const countQuery = (siteId: string, query: string): Promise<number> => jiraSource.countByJql(siteId, query);
 
 function Shell(): ReactElement {
@@ -290,6 +292,13 @@ function Shell(): ReactElement {
         : undefined,
     [overCap, domino.config],
   );
+  // A search cut short counted only its first tickets: the sites list the values the rest may have.
+  const cutShort = useMemo(
+    () =>
+      overCap && isCutShort(overCap) && overCap.overview && overviewIssues ? { nodes: overviewIssues, data: overCap.overview } : undefined,
+    [overCap, overviewIssues],
+  );
+  const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
   const narrowing = overCap
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);
@@ -835,6 +844,7 @@ function Shell(): ReactElement {
               }
               issues={overviewIssues ?? loadedIssues}
               loadedWithFilters={loadedNarrowed ? { onLoadAll: loadUnnarrowed } : undefined}
+              serverValues={serverValues}
               impliedLinks={impliedLinkCount}
             />
           </SidebarSection>

@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { buildGraph } from "../../graph/buildGraph";
+import type { GraphNode } from "../../graph/types";
+import { FixtureSource } from "../FixtureSource";
+import { fetchFilterValues, MAX_PROJECTS_PER_SITE, mergeFilterValues, projectsToAsk } from "../filterValues";
+import type { RawSiteData, RawStatusDef } from "../jiraTypes";
+import { mockConfig, mockLinkTypes, mockSites } from "../mockData";
+
+const sites = mockConfig.sites;
+const node = (siteId: string, key: string, ghost = false): GraphNode => ({ siteId, key, ghost }) as GraphNode;
+
+describe("projectsToAsk", () => {
+  it("asks each Jira site about its tickets' projects, most tickets first, and a GitHub site once", () => {
+    const nodes = [node("acme", "WEB-1"), node("acme", "CORE-1"), node("acme", "CORE-2"), node("acme", "OPS-1", true), node("gh", "o/r#1")];
+    expect(projectsToAsk(nodes, sites)).toEqual(
+      new Map([
+        ["acme", ["CORE", "WEB"]],
+        ["gh", [""]],
+      ]),
+    );
+  });
+
+  it("asks about a bounded number of projects per site", () => {
+    const nodes = Array.from({ length: MAX_PROJECTS_PER_SITE + 5 }, (_, i) => node("acme", `P${i}-1`));
+    expect(projectsToAsk(nodes, sites).get("acme")).toHaveLength(MAX_PROJECTS_PER_SITE);
+  });
+});
+
+describe("mergeFilterValues", () => {
+  it("takes each type and status once, a status in the first category it's seen under, and priorities at their most severe", () => {
+    const status = (name: string, key: "new" | "done"): RawStatusDef => ({ id: name, name, statusCategory: { key } });
+    const values = mergeFilterValues(
+      [
+        [{ name: "Bug", statuses: [status("Open", "new"), status("Done", "done")] }],
+        [{ name: "Bug", statuses: [status("Open", "done")] }, { name: "Epic" }, { statuses: [{ id: "x", name: "" }] }],
+      ],
+      [
+        {
+          siteId: "a",
+          issues: [],
+          remoteLinks: {},
+          linkTypes: [],
+          priorities: [
+            { id: "1", name: "High" },
+            { id: "2", name: "Low" },
+          ],
+        },
+        { siteId: "b", issues: [], remoteLinks: {}, linkTypes: [], priorities: [{ id: "9", name: "Low" }] },
+      ],
+    );
+    expect(values).toEqual({
+      statuses: [
+        { name: "Open", category: "todo" },
+        { name: "Done", category: "done" },
+      ],
+      categories: ["todo", "done"],
+      types: ["Bug", "Epic"],
+      priorities: [
+        { name: "High", rank: 0 },
+        { name: "Low", rank: 0 },
+      ],
+    });
+  });
+});
+
+describe("mergeFilterValues, from sites that disagree or answer badly", () => {
+  const site = (priorities: unknown): RawSiteData =>
+    ({ siteId: "a", issues: [], remoteLinks: {}, linkTypes: [], priorities }) as RawSiteData;
+
+  it("keeps every category a status name is under, though it lists the name once", () => {
+    const values = mergeFilterValues(
+      [
+        [{ name: "Task", statuses: [{ id: "1", name: "Ready", statusCategory: { key: "new" } }] }],
+        [{ name: "Task", statuses: [{ id: "2", name: "Ready", statusCategory: { key: "done" } }] }],
+      ],
+      [],
+    );
+    expect(values.statuses).toEqual([{ name: "Ready", category: "todo" }]);
+    expect(values.categories).toEqual(["todo", "done"]);
+  });
+
+  it("skips a priority that isn't one, keeping the rest", () => {
+    expect(mergeFilterValues([], [site([null, { id: "1", name: "High" }])]).priorities).toEqual([{ name: "High", rank: 1 }]);
+  });
+});
+
+describe("fetchFilterValues", () => {
+  it("lists the fixtures' types and statuses beyond the tickets searched, leaving out a site that can't answer", async () => {
+    const source = new FixtureSource(mockSites, mockLinkTypes);
+    const data = [
+      { siteId: "acme", issues: mockSites.acme.issues.filter((i) => i.key.startsWith("WEB-")).slice(0, 1), remoteLinks: {}, linkTypes: [] },
+    ];
+    const nodes = buildGraph({ sites, data }).nodes.filter((n) => !n.ghost);
+    const failing = new FixtureSource(mockSites, mockLinkTypes, new Set(["acme"]));
+    const values = await fetchFilterValues(source, nodes, data, sites);
+    const searchedStatuses = new Set(nodes.map((n) => n.statusName));
+    expect(values.statuses.some((s) => !searchedStatuses.has(s.name))).toBe(true);
+    expect(values.types.length).toBeGreaterThan(0);
+    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({ statuses: [], categories: [], types: [], priorities: [] });
+  });
+});
