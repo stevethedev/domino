@@ -8,11 +8,20 @@ import { countLimit, countsAreEstimates, countValues, type CountField, type Valu
 export type ValueCounter = Readonly<{
   /** A filter's counts once in; undefined until asked for, and while counting. */
   countsOf: (field: CountField) => ValueCounts | undefined;
-  /** Counts the filter's values on the sites, once per search (later asks are ignored). */
+  /** Counts the filter's values on the sites, once per search, and again when an ask brings new ones. */
   request: (field: CountField, values: readonly string[]) => void;
   /** Whether the counts are the sites' estimates (Jira's are) rather than exact. */
   estimated: boolean;
 }>;
+
+/**
+ * What to count for a field asked for `values`, when `counted` were counted already: every value,
+ * the new with the old (a name clash spans them all), or null when none is new.
+ */
+export function valuesToCount(counted: ReadonlySet<string> | undefined, values: readonly string[]): string[] | null {
+  if (counted && values.every((v) => counted.has(v))) return null;
+  return [...new Set([...(counted ?? []), ...values])];
+}
 
 /**
  * Counts filter values on the whole query, per filter, when asked for (a menu opening): undefined
@@ -29,7 +38,9 @@ export function useValueCounts(
     for: searches,
     byField: {},
   });
-  const asked = useRef<{ for: typeof searches; fields: Set<CountField> }>({ for: searches, fields: new Set() });
+  // Per field, the values last asked to count: a later ask with new ones (the sites' own list
+  // arriving after the menu opened) counts again, and only the latest ask's counts are kept.
+  const asked = useRef<{ for: typeof searches; fields: Map<CountField, ReadonlySet<string>> }>({ for: searches, fields: new Map() });
   const latest = useRef({ source, sites, accounts });
   useEffect(() => {
     latest.current = { source, sites, accounts };
@@ -49,16 +60,19 @@ export function useValueCounts(
       if (!searches) return;
       // A new search starts over here, not in an effect: a menu's effect can ask before this hook's runs.
       if (asked.current.for !== searches) {
-        asked.current = { for: searches, fields: new Set() };
+        asked.current = { for: searches, fields: new Map() };
         current.current = searches;
       }
-      if (asked.current.fields.has(field)) return;
-      asked.current.fields.add(field);
+      const toCount = valuesToCount(asked.current.fields.get(field), values);
+      if (!toCount) return;
+      const ask = new Set(toCount);
+      asked.current.fields.set(field, ask);
       const { source: src, sites: s, accounts: a } = latest.current;
       const run = (count: () => Promise<number | null>): Promise<number | null> =>
         limit(() => (current.current === searches ? count() : Promise.resolve(null)));
-      void countValues(src, searches, s, field, values, a, run).then((result) => {
+      void countValues(src, searches, s, field, toCount, a, run).then((result) => {
         if (current.current !== searches) return; // the search changed, or the counter went away
+        if (asked.current.fields.get(field) !== ask) return; // asked again with more values since
         setCounts((cur) => ({ for: searches, byField: { ...(cur.for === searches ? cur.byField : {}), [field]: result } }));
       });
     },

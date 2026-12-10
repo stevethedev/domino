@@ -126,7 +126,8 @@ function FilterMenu({
   const hiddenHere = listed.filter(([v]) => hidden.includes(v)).length;
   // Esc and a click elsewhere close it, as the other menus do, so opening one closes the rest.
   const { ref, onKeyDown } = useDetailsMenu();
-  // A counter that arrives (a new search) while the menu is open is asked then; it ignores repeats.
+  // A counter that arrives (a new search), or values that do, while the menu is open are asked then;
+  // the counter ignores an ask with nothing new.
   const onOpen = counting?.onOpen;
   useEffect(() => {
     if (onOpen && ref.current?.open) onOpen(listed.map(([v]) => v));
@@ -144,7 +145,7 @@ function FilterMenu({
         if (!menu.open) return;
         for (const other of document.querySelectorAll<HTMLDetailsElement>("details.filter-menu[open]"))
           if (other !== menu) other.open = false;
-        // Every opening asks: the counter counts once per search, so a later search is counted too.
+        // Every opening asks: the counter counts what's new, so a later search (or value) is counted too.
         counting?.onOpen(listed.map(([v]) => v));
         setOpened(true);
       }}
