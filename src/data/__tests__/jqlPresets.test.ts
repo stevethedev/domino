@@ -18,6 +18,11 @@ describe("combineJql", () => {
     // Only an ORDER BY outside quoted text, where an escaped quote doesn't end the string.
     expect(combineJql("project = A", 'summary ~ "please order by rank"')).toBe('(project = A) AND (summary ~ "please order by rank")');
     expect(combineJql("", 'summary ~ "a \\" order by x" ORDER BY rank')).toBe('summary ~ "a \\" order by x" ORDER BY rank');
+    // A single-quoted string too, where a double quote is just a character.
+    expect(combineJql("project = A", `status = 'Needs 12" bolt' ORDER BY updated`)).toBe(
+      `(project = A) AND (status = 'Needs 12" bolt') ORDER BY updated`,
+    );
+    expect(combineJql("project = A", "summary ~ 'please order by rank'")).toBe("(project = A) AND (summary ~ 'please order by rank')");
     expect(combineJql("project = A", 'summary ~ "a \\" order by x" ORDER BY rank')).toBe(
       '(project = A) AND (summary ~ "a \\" order by x") ORDER BY rank',
     );
@@ -116,6 +121,7 @@ describe("mock JQL", () => {
     expect(keys("assignee is not EMPTY")).toEqual(["A-1", "A-2"]);
     expect(keys("project = A AND (key = A-1 OR key = A-3)")).toEqual(["A-1", "A-3"]);
     expect(keys("assignee = currentUser()")).toEqual(["A-1", "A-2", "A-3"]); // ignored: the fixtures have no viewer
+    expect(keys('key = "currentUser()"')).toEqual([]); // only for assignee: another field's value is just a value
   });
 });
 
