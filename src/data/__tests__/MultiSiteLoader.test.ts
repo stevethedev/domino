@@ -176,7 +176,8 @@ describe("MultiSiteLoader", () => {
     it("can't narrow it, though its total fits, as the filters would see only what it returned", async () => {
       const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
-      expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
+      // Counted exactly all the same: the site said its total, so it isn't "more than".
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 11, more: false, short: true });
     });
 
     it("still says it stopped short when its tickets fit but the ones they link to go over", async () => {

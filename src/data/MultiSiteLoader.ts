@@ -264,13 +264,15 @@ class LoadRun {
     }));
     const anyShort = sized.some((s) => s.short);
     const filtering = narrow !== undefined && hasIssueFilters(narrow);
+    // A site short of a total it didn't say has more than was counted.
+    const more = sized.some((s) => s.short && s.total === undefined);
     // The filters narrow only a complete search: with a site short, they can't say what the rest would show.
-    const more = sized.some((s) => s.short && s.total === undefined) || (anyShort && filtering);
-    const kept = sized.map((s) => ({ ...s, found: more ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
+    const unnarrowable = more || (anyShort && filtering);
+    const kept = sized.map((s) => ({ ...s, found: unnarrowable ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
     const uncounted = searched.includes("failed");
-    if (count > this.maxNodes || more)
+    if (count > this.maxNodes || unnarrowable)
       throw new OverCap(
         {
           counted: "matches",
