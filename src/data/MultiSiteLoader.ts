@@ -349,7 +349,12 @@ class LoadRun {
       // Over with the tickets they link to: the filters can still count, and narrow, what the search found.
       // A site cut short still is, so the UI says the search is incomplete rather than offering to narrow it.
       if (e instanceof OverCap && !e.overview)
-        throw new OverCap({ ...e.over, ...(anyShort ? { short: true } : {}) }, await this.overviewOf(done));
+        throw new OverCap(
+          { ...e.over, ...(anyShort ? { short: true } : {}) },
+          await this.overviewOf(done),
+          // With a site cut short, the sites count the filters' values over the whole query.
+          anyShort ? done.map(({ siteId, query }) => ({ siteId, query })) : undefined,
+        );
       throw e;
     }
   }

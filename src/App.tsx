@@ -3,7 +3,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
-import { assigneeAccountsOf } from "./data/narrowQuery";
+import { assigneeAccountsOf, type AssigneeAccounts } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
 import { collapseEpics, summaryUid } from "./graph/collapse";
@@ -141,6 +141,7 @@ export function App(): ReactElement {
 
 /** About how many tickets a site's search matches (the query editor's live count). */
 const NO_SITES: readonly SiteConfig[] = [];
+const NO_ACCOUNTS: Readonly<Record<string, AssigneeAccounts>> = {};
 const countQuery = (siteId: string, query: string): Promise<number> => jiraSource.countByJql(siteId, query);
 
 function Shell(): ReactElement {
@@ -300,19 +301,9 @@ function Shell(): ReactElement {
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
-  // Each assignee's Jira account ids, so the sites can count tickets by assignee too.
-  const countAccounts = useMemo(
-    () =>
-      cutShort
-        ? assigneeAccountsOf(
-            cutShort.nodes,
-            [...new Set(cutShort.nodes.flatMap((n) => n.assigneeName ?? []))],
-            domino.config?.sites ?? NO_SITES,
-          )
-        : {},
-    [cutShort, domino.config],
-  );
-  const valueCounter = useValueCounts(jiraSource, cutShort && overCap?.searches, domino.config?.sites ?? NO_SITES, countAccounts);
+  // No assignee account ids: those on the searched tickets may miss another account with the same
+  // name, which the filters would count under it, so named assignees count from what was searched.
+  const valueCounter = useValueCounts(jiraSource, cutShort && overCap?.searches, domino.config?.sites ?? NO_SITES, NO_ACCOUNTS);
   const narrowing = overCap
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);

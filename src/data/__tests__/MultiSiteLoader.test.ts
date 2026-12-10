@@ -209,6 +209,9 @@ describe("MultiSiteLoader", () => {
     it("still says it stopped short when its tickets fit but the ones they link to go over", async () => {
       const res = await new MultiSiteLoader(shortOf(6), { maxNodes: 17 + 6 }).load({ mode: "jql", jql: "" }, selected, sites);
       expect(res).toMatchObject({ kind: "overCap", counted: "nodes", short: true });
+      // With the searches, so the filters can count the whole query's values on the sites.
+      if (res.kind !== "overCap") return;
+      expect(res.searches?.map((s) => s.siteId)).toEqual(["acme", "partner"]);
     });
   });
 
