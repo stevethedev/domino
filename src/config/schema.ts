@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { siteKindOf, type DominoConfig, type SiteConfig } from "./types";
+import { DEFAULT_LIMITS, MAX_OVERVIEW_TICKETS, MAX_TICKETS_RANGE, siteKindOf, type DominoConfig, type SiteConfig } from "./types";
 
 const slug = z
   .string()
@@ -72,11 +72,25 @@ export const siteSchema = z.preprocess(
   }),
 );
 
+const whole = (min: number, max: number): z.ZodNumber =>
+  z.number().int("A whole number").min(min, `At least ${min}`).max(max, `At most ${max.toLocaleString()}`);
+
+export const limitsSchema = z
+  .object({
+    maxTickets: whole(MAX_TICKETS_RANGE.min, MAX_TICKETS_RANGE.max).default(DEFAULT_LIMITS.maxTickets),
+    maxOverviewTickets: whole(MAX_TICKETS_RANGE.min, MAX_OVERVIEW_TICKETS).default(DEFAULT_LIMITS.maxOverviewTickets),
+  })
+  .refine((l) => l.maxOverviewTickets >= l.maxTickets, {
+    path: ["maxOverviewTickets"],
+    message: "At least as many as a load can show",
+  });
+
 export const configSchema = z
   .object({
     sites: z.array(siteSchema),
     defaultSiteIds: z.array(z.string()),
     backend: z.enum(["mock", "jira"]).default("mock"),
+    limits: limitsSchema.optional(),
   })
   .superRefine((cfg, ctx) => {
     const seen = new Set<string>();

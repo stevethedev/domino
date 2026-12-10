@@ -7,6 +7,7 @@ pub(crate) mod mock;
 
 use crate::config::SiteConfig;
 use async_trait::async_trait;
+use serde::Serialize;
 use serde_json::Value;
 
 pub(crate) type GitHubResult<T> = Result<T, String>;
@@ -20,10 +21,25 @@ const VIEWER: &str = include_str!("github/queries/viewer.graphql");
 /// Most keys looked up in one request (each is its own aliased field).
 pub(crate) const KEY_BATCH: usize = 50;
 
+/// One search's results, with how many the search matched in all (GitHub returns at most 1,000 of them).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct SearchPage {
+    pub nodes: Vec<Value>,
+    /// The search's `issueCount`, when it gave one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+}
+
 #[async_trait]
 pub(crate) trait GitHubBackend: Send + Sync {
-    /// Issues and pull requests matching a GitHub search, paging until done or `max_results` is reached.
-    async fn search(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<Vec<Value>>;
+    /// Issues and pull requests matching a GitHub search, paging until done or `max_results` is
+    /// reached, with how many it matched in all.
+    async fn search_page(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<SearchPage>;
+    /// The search's issues and pull requests alone (the tests' shorthand).
+    #[cfg(test)]
+    async fn search(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<Vec<Value>> {
+        Ok(self.search_page(site, query, max_results).await?.nodes)
+    }
     /// Issues and pull requests by key (`owner/repo#12`), each with the key it was asked for as `requestedKey`
     /// (a renamed repo or moved issue answers under another). Ones that don't exist, or can't be seen, are left out.
     async fn issues(&self, site: &SiteConfig, keys: &[String]) -> GitHubResult<Vec<Value>>;

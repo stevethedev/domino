@@ -120,10 +120,102 @@ describe("MultiSiteLoader", () => {
     ]);
   });
 
+  it("counts a query over the cap across every site before loading any links", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const remote = vi.spyOn(inner, "fetchRemoteLinks");
+    const res = await new MultiSiteLoader(inner, { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 28, more: false }); // 17 + 11
+    expect(remote).not.toHaveBeenCalled();
+  });
+
+  it("searches each site up to the overview limit, and says when one has more", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const search = vi.spyOn(inner, "fetchByJql");
+    const res = await new MultiSiteLoader(inner, { maxNodes: 10, maxOverview: 12 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(search.mock.calls.map((c) => c[2])).toEqual([13, 13]);
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+  });
+
+  it("counts the matches as over, not the links, when a site has just one more than both limits", async () => {
+    const partner = selected.filter((s) => s.id === "partner"); // 11 tickets
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 10 }).load(
+      { mode: "jql", jql: "" },
+      partner,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 10, more: true });
+  });
+
+  describe("a site whose search stops short of its total, as GitHub's does at 1,000", () => {
+    // Partner answers with 5 of its 11 tickets, saying it matched `total` in all.
+    const shortOf = (total: number): JiraSource => {
+      const inner = new FixtureSource(mockSites, mockLinkTypes);
+      return Object.assign(Object.create(inner) as FixtureSource, {
+        fetchByJql: async (s: string, j: string, m?: number) => {
+          const res = await inner.fetchByJql(s, j, m);
+          return s === "partner" ? { issues: res.issues.slice(0, 5), total } : res;
+        },
+      });
+    };
+
+    it("counts the site by its total, so the query is over the limit", async () => {
+      const res = await new MultiSiteLoader(shortOf(40), { maxNodes: 20 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17 + 40, more: false });
+    });
+
+    it("loads what it returned when the total fits, saying the site's tickets are incomplete", async () => {
+      const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "" }, selected, sites);
+      if (res.kind !== "ok") throw new Error("expected ok");
+      expect(res.data.find((d) => d.siteId === "partner")?.issues.length).toBeGreaterThanOrEqual(5);
+      expect(res.errors).toEqual([
+        { siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown, incomplete: true },
+      ]);
+    });
+  });
+
+  it("counts a query over the cap as at least the sites that answered when another site's search fails", async () => {
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"])), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(res).toMatchObject({
+      kind: "overCap",
+      counted: "matches",
+      count: 17,
+      more: true,
+      uncounted: true,
+      errors: [{ siteId: "partner" }],
+    });
+    const whole = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      selected,
+      sites,
+    );
+    expect(whole).not.toHaveProperty("uncounted");
+  });
+
+  it("counts a query over the cap exactly when another site has no query to run", async () => {
+    const noFilter = selected.map((s) => (s.id === "partner" ? { ...s, baseJql: undefined } : s));
+    const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10 }).load(
+      { mode: "jql", jql: "" },
+      noFilter,
+      sites,
+    );
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 17, more: false, errors: [{ siteId: "partner" }] });
+  });
+
+  it("never searches less than a load can show", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const search = vi.spyOn(inner, "fetchByJql");
+    await new MultiSiteLoader(inner, { maxNodes: 50, maxOverview: 5 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(search.mock.calls.map((c) => c[2])).toEqual([51, 51]);
+  });
+
   it("refuses to load more than the node cap, counting ghosts", async () => {
-    const loader = new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 20 });
+    const loader = new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 28 });
     const res = await loader.load({ mode: "jql", jql: "" }, selected, sites);
-    expect(res.kind).toBe("overCap");
+    expect(res).toMatchObject({ kind: "overCap", counted: "nodes", more: true });
   });
 
   it("epic mode loads children plus one hop of link targets as full nodes", async () => {
