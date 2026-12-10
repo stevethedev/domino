@@ -336,6 +336,11 @@ function Shell(): ReactElement {
     narrowingLookup.current++;
     setLookingUpHidden(false);
   }, [domino.scope, domino.selected, filters.issues]);
+  // Both buttons go away as the load starts: keep focus in reach, on the first filter (or the
+  // Display section's toggle while it's folded away), as Clear filters does.
+  const focusDisplay = (): void => {
+    focusFirst('[aria-label="Statuses to show"] button', '[data-section="display"] .sb-toggle');
+  };
   const loadNarrowed = (): void => {
     if (!queryScope || lookingUpHidden) return;
     const sites = domino.config?.sites ?? [];
@@ -346,6 +351,7 @@ function Shell(): ReactElement {
     const seen = assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites);
     const lookup = ++narrowingLookup.current;
     setLookingUpHidden(true);
+    const clicked = document.activeElement;
     void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts)
       // A lookup that fails settles nothing: the ids seen, and those saved, still go.
       .catch(() => assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites, queryScope.narrowAccounts))
@@ -354,12 +360,15 @@ function Shell(): ReactElement {
         setLookingUpHidden(false);
         const { narrowAccounts: _old, ...base } = queryScope;
         domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
+        // Unless the lookup gave the user time to move on: their focus stays where they put it.
+        if (document.activeElement === clicked) focusDisplay();
       });
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {
-    if (loadedNarrowed)
-      domino.applyScope({ mode: "jql", jql: loadedNarrowed.jql, ...(loadedNarrowed.github ? { github: loadedNarrowed.github } : {}) });
+    if (!loadedNarrowed) return;
+    domino.applyScope({ mode: "jql", jql: loadedNarrowed.jql, ...(loadedNarrowed.github ? { github: loadedNarrowed.github } : {}) });
+    focusDisplay();
   };
   // Ghosts too: they show a type letter as well.
   const issueTypes = useMemo(() => graph.nodes.map((n) => n.issueType), [graph]);
@@ -975,9 +984,8 @@ function Shell(): ReactElement {
             hiddenByFilters={loadedIssues.length > 0 && !loadedIssues.some((n) => onScreenUids.has(n.uid)) ? loadedIssues.length : 0}
             onClearFilters={() => {
               setFilters({ ...filters, issues: NO_ISSUE_FILTERS });
-              // The message (and this button) goes away: keep focus in reach, on the first filter
-              // (or the Display section's toggle while it's folded away).
-              focusFirst('[aria-label="Statuses to show"] button', '[data-section="display"] .sb-toggle');
+              // The message (and this button) goes away.
+              focusDisplay();
             }}
           />
           <Toast toast={toast} onDismiss={dismissToast} />

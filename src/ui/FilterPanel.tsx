@@ -54,14 +54,17 @@ export const isNoneOnTheSites = (counts: ValueCounts, value: string): boolean =>
 /** What a menu's counts are: the sites' for the whole query, where they gave one; else at least that many. */
 export function countNote(counts: ValueCounts | undefined, listed: readonly Option[], estimated: boolean): string {
   if (!counts) return "Counting on the sites…";
-  const marked = listed.filter(([v, n]) => valueCount(counts, v, n)?.atLeast).length;
+  const shown = listed.map(([v, n]) => valueCount(counts, v, n));
+  const plus = shown.filter((c) => c?.atLeast).length;
+  // Once the sites have counted, – is a value they couldn't (an exact 0 shows as 0).
+  const dash = shown.filter((c) => c === null).length;
   const wholeQuery = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
-  if (marked === 0) return wholeQuery;
+  if (plus + dash === 0) return wholeQuery;
   // An estimate in a + count's sum can be over, so it's no sure lower bound.
   const atLeast = estimated ? "about at least that many" : "at least that many";
-  return marked === listed.length
-    ? `The sites couldn't count these on the whole query: each is ${atLeast}`
-    : `${wholeQuery}; those marked + are ${atLeast}`;
+  if (dash === 0 && plus === listed.length) return `The sites couldn't count these on the whole query: each is ${atLeast}`;
+  const marks = [...(plus ? [`those marked + are ${atLeast}`] : []), ...(dash ? ["those marked – weren't counted"] : [])].join(", and ");
+  return `${plus + dash === listed.length ? "The sites couldn't count these on the whole query" : wholeQuery}; ${marks}`;
 }
 
 const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
