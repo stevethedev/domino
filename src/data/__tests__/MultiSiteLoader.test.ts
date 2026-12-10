@@ -178,6 +178,11 @@ describe("MultiSiteLoader", () => {
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
       expect(res).toMatchObject({ kind: "overCap", counted: "matches" });
     });
+
+    it("still says it stopped short when its tickets fit but the ones they link to go over", async () => {
+      const res = await new MultiSiteLoader(shortOf(6), { maxNodes: 17 + 6 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "nodes", short: true });
+    });
   });
 
   it("keeps every ticket a complete search found in the overview, so the filters count what narrowing loads", async () => {
@@ -246,6 +251,8 @@ describe("MultiSiteLoader", () => {
       ["acme", 17, 0],
       ["partner", 11, 0],
     ]);
+    // Native links too, so building the overview's nodes makes no placeholders or edges for them.
+    expect(res.overview?.flatMap((d) => d.issues.filter((i) => i.fields.issuelinks?.length))).toEqual([]);
     expect(res.overview?.[0]?.priorities?.length).toBeGreaterThan(0); // the filter lists priorities in the site's order
   });
 

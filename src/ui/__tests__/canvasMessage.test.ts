@@ -66,6 +66,8 @@ describe("narrowingOf", () => {
 
   it("can't count a search that stopped short of its exact total, as GitHub's does at 1,000", () => {
     expect(narrowingOf({ ...matches, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    // Even when the ones they link to went over: hiding more or loading again can't complete the search.
+    expect(narrowingOf({ counted: "nodes", count: 9, more: true, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
   });
 
   it("can't count a search a site cut short", () => {

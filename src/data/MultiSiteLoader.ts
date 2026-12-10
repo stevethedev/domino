@@ -298,7 +298,9 @@ class LoadRun {
       );
     } catch (e) {
       // Over with the tickets they link to: the filters can still count, and narrow, what the search found.
-      if (e instanceof OverCap && !e.overview) throw new OverCap(e.over, await this.overviewOf(done));
+      // A site cut short still is, so the UI says the search is incomplete rather than offering to narrow it.
+      if (e instanceof OverCap && !e.overview)
+        throw new OverCap({ ...e.over, ...(anyShort ? { short: true } : {}) }, await this.overviewOf(done));
       throw e;
     }
   }
@@ -381,7 +383,8 @@ class LoadRun {
     await Promise.all(searched.map((s) => this.ensurePriorities(s.siteId)));
     return searched.map(({ siteId, found }) => ({
       siteId,
-      issues: [...found],
+      // Without their links, so building the overview's nodes makes no placeholders or edges past the cap.
+      issues: found.map((i) => ({ ...i, fields: { ...i.fields, issuelinks: [] } })),
       remoteLinks: {},
       linkTypes: DEFAULT_LINK_TYPES,
       priorities: getOrThrow(this.states, siteId).priorities,
