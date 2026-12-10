@@ -121,6 +121,7 @@ describe("mock JQL", () => {
     expect(keys("assignee is not EMPTY")).toEqual(["A-1", "A-2"]);
     expect(keys("project = A AND (key = A-1 OR key = A-3)")).toEqual(["A-1", "A-3"]);
     expect(keys("assignee = currentUser()")).toEqual(["A-1", "A-2", "A-3"]); // ignored: the fixtures have no viewer
+    expect(keys('key = "currentUser()"')).toEqual([]); // only for assignee: another field's value is just a value
   });
 });
 

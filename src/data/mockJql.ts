@@ -144,7 +144,8 @@ function parseClause(raw: string): MockClause {
       `Mock backend can't evaluate "${raw}" (supports project, key, parent, status, issuetype, priority, assignee, statusCategory, issueLinkType)`,
     );
   }
-  if (!isEvaluated(field) || /currentuser\(\)/i.test(m[3])) return { field: "ignored" };
+  // The fixtures have no signed-in user, so an assignee clause naming one goes unevaluated.
+  if (!isEvaluated(field) || (field === "assignee" && /currentuser\(\)/i.test(m[3]))) return { field: "ignored" };
   const op = m[2].toLowerCase();
   if (op === "is" || op === "is not") {
     if (!/^(empty|null)$/i.test(m[3].trim())) throw new Error(`Mock backend can't evaluate "${raw}"`);
