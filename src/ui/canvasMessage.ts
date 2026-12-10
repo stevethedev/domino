@@ -13,6 +13,8 @@ export function noSitesShown(sites: readonly SiteConfig[]): "none" | "all off" |
 export function overCapHeadline(over: OverCapCount): string {
   const n = over.count.toLocaleString();
   if (over.counted === "nodes") return `Too many tickets: ${n}+ with the tickets they link to.`;
+  // A failed site's estimate is missing too, so only the lower bound holds.
+  if (over.uncounted) return `Too many tickets: at least ${n} match.`;
   if (!over.more) return `Too many tickets: ${n} match.`;
   return over.about !== undefined && over.about > over.count
     ? `Too many tickets: about ${over.about.toLocaleString()} match.`
@@ -31,8 +33,11 @@ export type Narrowing =
   | Readonly<{ kind: "incomplete" }>
   | Readonly<{ kind: "links" }>;
 
-/** A search over the cap that counted only its first tickets: past the overview limit, or short of its exact total. */
-export const isCutShort = (over: OverCapCount): boolean => over.counted === "matches" && (over.more || over.short === true);
+/**
+ * A search over the cap that counted only its first tickets: short of its exact total (whatever went
+ * over), or past the overview limit (`more` on a `nodes` count means the links, not the search).
+ */
+export const isCutShort = (over: OverCapCount): boolean => over.short === true || (over.counted === "matches" && over.more);
 
 const HIDDEN_LISTS = [
   "hiddenCategories",
@@ -57,7 +62,8 @@ export function narrowingOf(
   maxTickets: number,
 ): Narrowing {
   if (!overview) return { kind: "none" };
-  if (over.counted === "nodes") return { kind: "links" };
+  // A search cut short can't be completed by hiding more and loading again, so it isn't `links`.
+  if (over.counted === "nodes" && !over.short) return { kind: "links" };
   if (!hasIssueFilters(filters)) return { kind: "none" };
   if (isCutShort(over) || (over.searchedWith && showsMoreThan(filters, over.searchedWith))) return { kind: "incomplete" };
   const count = overview.filter((n) => passesIssueFilters(n, filters)).length;

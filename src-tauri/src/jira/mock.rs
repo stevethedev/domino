@@ -95,11 +95,16 @@ enum Clause {
     Ignored,
 }
 
-/// Byte index of the ")" matching the "(" at `open`, skipping quoted text.
+/// Byte index of the ")" matching the "(" at `open`, skipping quoted text (where a backslash escapes the next character).
 fn closing_paren(s: &str, open: usize) -> Option<usize> {
-    let (mut depth, mut quote) = (0_i32, false);
+    let (mut depth, mut quote, mut escaped) = (0_i32, false, false);
     for (i, b) in s.bytes().enumerate().skip(open) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
         match b {
+            b'\\' if quote => escaped = true,
             b'"' => quote = !quote,
             b'(' if !quote => depth += 1,
             b')' if !quote => {
@@ -125,7 +130,8 @@ fn unwrap_parens(mut s: &str) -> &str {
     s
 }
 
-/// Splits on `word` (" and " / " or ", any case) at paren depth 0, outside quotes.
+/// Splits on `word` (" and " / " or ", any case) at paren depth 0, outside quotes (where a backslash
+/// escapes the next character).
 fn split_top_level(s: &str, word: &[u8]) -> Vec<String> {
     let bytes = s.as_bytes();
     let (mut depth, mut quote, mut start, mut i) = (0_i32, false, 0_usize, 0_usize);
@@ -133,6 +139,7 @@ fn split_top_level(s: &str, word: &[u8]) -> Vec<String> {
     // Split points sit on ASCII spaces, so every `get` below lands on a char boundary.
     while let Some(&b) = bytes.get(i) {
         match b {
+            b'\\' if quote => i += 1, // an escaped character, which can't end the string
             b'"' => quote = !quote,
             b'(' if !quote => depth += 1,
             b')' if !quote => depth -= 1,
@@ -455,6 +462,16 @@ mod tests {
         assert_eq!(keys("assignee is not EMPTY"), ["A-1", "A-2"]);
         assert_eq!(keys("project = A AND (key = A-1 OR key = A-3)"), ["A-1", "A-3"]);
         assert_eq!(keys("assignee = currentUser()").len(), 3, "ignored: the fixtures have no signed-in user");
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_a_string() {
+        assert_eq!(parse_jql(r#"project = CORE AND status not in ("Needs \"review") AND priority = High"#).unwrap().len(), 3);
+        assert_eq!(split_top_level_and(r#"(status = "a \")") AND priority = High"#), vec![r#"status = "a \")""#, "priority = High"]);
+        assert_eq!(
+            parse_jql(r#"status = "a \" or b""#).unwrap(),
+            vec![Clause::Match { field: Field::Status, negate: false, values: vec![r#"a " or b"#.into()] }]
+        );
     }
 
     #[test]

@@ -15,6 +15,8 @@ export function useServerFilterValues(
   sites: readonly SiteConfig[],
 ): ServerFilterValues | undefined {
   const [answer, setAnswer] = useState<{ for: typeof searched; values: ServerFilterValues } | null>(null);
+  // Drop the last answer once there's no search, so it doesn't keep that search's tickets in memory.
+  if (!searched && answer !== null) setAnswer(null);
   useEffect(() => {
     if (!searched) return undefined;
     let cancelled = false;
