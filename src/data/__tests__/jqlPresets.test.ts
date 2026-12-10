@@ -15,6 +15,12 @@ describe("combineJql", () => {
     );
     expect(combineJql("", "statusCategory != Done")).toBe("statusCategory != Done");
     expect(combineJql("project = A", "")).toBe("project = A");
+    // Only an ORDER BY outside quoted text, where an escaped quote doesn't end the string.
+    expect(combineJql("project = A", 'summary ~ "please order by rank"')).toBe('(project = A) AND (summary ~ "please order by rank")');
+    expect(combineJql("", 'summary ~ "a \\" order by x" ORDER BY rank')).toBe('summary ~ "a \\" order by x" ORDER BY rank');
+    expect(combineJql("project = A", 'summary ~ "a \\" order by x" ORDER BY rank')).toBe(
+      '(project = A) AND (summary ~ "a \\" order by x") ORDER BY rank',
+    );
     expect(combineJql("ORDER BY rank", "")).toBe("ORDER BY rank");
   });
 
@@ -38,6 +44,10 @@ describe("mock JQL", () => {
   });
 
   it("splits a value list only on commas outside quotes", () => {
+    // An escaped quote doesn't end the string, so the clause after it stays its own.
+    expect(parseMockJql('project = CORE AND status not in ("Needs \\"review") AND priority = High')).toHaveLength(3);
+    expect(splitTopLevelAnd('(status = "a \\")") AND priority = High')).toEqual(['status = "a \\")"', "priority = High"]);
+    expect(parseMockJql('status = "a \\" or b"')).toEqual([{ field: "status", negate: false, values: ['a " or b'] }]);
     expect(parseMockJql('status not in ("Ready, waiting", "Say \\"a, b\\"", Done)')).toEqual([
       { field: "status", negate: true, values: ["ready, waiting", 'say "a, b"', "done"] },
     ]);

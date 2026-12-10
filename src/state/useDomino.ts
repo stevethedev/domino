@@ -358,8 +358,9 @@ export function useDomino(store: ConfigStore, source: JiraSource, cache: TicketC
     } finally {
       refreshInFlight.current = false;
       setBackground((b) => ({ ...b, refreshing: false }));
+      // Also after a stale or failed refresh: a change asked for while it ran still needs one.
+      if (scopeChangesDuringRefresh.current !== changesBefore) await refreshRef.current();
     }
-    if (scopeChangesDuringRefresh.current !== changesBefore) await refreshRef.current();
   }, [loader, keep]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;

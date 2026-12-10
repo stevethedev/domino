@@ -52,7 +52,8 @@ pub(crate) fn is_user_query(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 255
 }
 
-/// The JQL before any `ORDER BY` (any whitespace around the keywords, like the TS `combineJql`).
+/// The JQL before any `ORDER BY` outside quoted text, where a backslash escapes the next character
+/// (any whitespace around the keywords, like the TS `combineJql`).
 pub(crate) fn strip_order_by(jql: &str) -> &str {
     let bytes = jql.as_bytes();
     let is_ws = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_whitespace);
@@ -63,9 +64,19 @@ pub(crate) fn strip_order_by(jql: &str) -> &str {
         }
         i
     };
-    for i in 0..bytes.len() {
+    let (mut quote, mut escaped) = (false, false);
+    for (i, &b) in bytes.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match b {
+            b'\\' if quote => escaped = true,
+            b'"' => quote = !quote,
+            _ => {}
+        }
         let starts_clause = i == 0 || is_ws(i - 1);
-        if !starts_clause || !at_word(i, b"order") {
+        if quote || !starts_clause || !at_word(i, b"order") {
             continue;
         }
         let by = skip_ws(i + 5);
@@ -113,6 +124,10 @@ mod tests {
         assert_eq!(strip_order_by("project = A"), "project = A");
         assert_eq!(strip_order_by("reorder = x"), "reorder = x");
         assert_eq!(strip_order_by("summary = orderly"), "summary = orderly");
+        // Only an ORDER BY outside quoted text, where an escaped quote doesn't end the string.
+        let quoted = r#"project = CORE AND summary ~ "please order by rank""#;
+        assert_eq!(strip_order_by(quoted), quoted);
+        assert_eq!(strip_order_by(r#"summary ~ "a \" order by x" ORDER BY rank"#), r#"summary ~ "a \" order by x""#);
     }
 
     #[test]
