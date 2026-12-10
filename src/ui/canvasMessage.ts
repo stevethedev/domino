@@ -13,6 +13,8 @@ export function noSitesShown(sites: readonly SiteConfig[]): "none" | "all off" |
 export function overCapHeadline(over: OverCapCount): string {
   const n = over.count.toLocaleString();
   if (over.counted === "nodes") return `Too many tickets: ${n}+ with the tickets they link to.`;
+  // A failed site's estimate is missing too, so only the lower bound holds.
+  if (over.uncounted) return `Too many tickets: at least ${n} match.`;
   if (!over.more) return `Too many tickets: ${n} match.`;
   return over.about !== undefined && over.about > over.count
     ? `Too many tickets: about ${over.about.toLocaleString()} match.`
@@ -54,7 +56,8 @@ export function narrowingOf(
   maxTickets: number,
 ): Narrowing {
   if (!overview) return { kind: "none" };
-  if (over.counted === "nodes") return { kind: "links" };
+  // A search cut short can't be completed by hiding more and loading again, so it isn't `links`.
+  if (over.counted === "nodes" && !over.short) return { kind: "links" };
   if (!hasIssueFilters(filters)) return { kind: "none" };
   if (over.more || over.short || (over.searchedWith && showsMoreThan(filters, over.searchedWith))) return { kind: "incomplete" };
   const count = overview.filter((n) => passesIssueFilters(n, filters)).length;
