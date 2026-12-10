@@ -54,6 +54,8 @@ describe("isCutShort", () => {
     expect(isCutShort({ ...matches, more: true })).toBe(true);
     expect(isCutShort({ ...matches, short: true })).toBe(true); // GitHub's 1,000 of 1,500
     expect(isCutShort({ counted: "nodes", count: 30, more: true })).toBe(false);
+    // Short of its total even when it was the links that went over.
+    expect(isCutShort({ counted: "nodes", count: 30, more: true, short: true })).toBe(true);
   });
 });
 

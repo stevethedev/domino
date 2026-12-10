@@ -33,8 +33,11 @@ export type Narrowing =
   | Readonly<{ kind: "incomplete" }>
   | Readonly<{ kind: "links" }>;
 
-/** A search over the cap that counted only its first tickets: past the overview limit, or short of its exact total. */
-export const isCutShort = (over: OverCapCount): boolean => over.counted === "matches" && (over.more || over.short === true);
+/**
+ * A search over the cap that counted only its first tickets: short of its exact total (whatever went
+ * over), or past the overview limit (`more` on a `nodes` count means the links, not the search).
+ */
+export const isCutShort = (over: OverCapCount): boolean => over.short === true || (over.counted === "matches" && over.more);
 
 const HIDDEN_LISTS = [
   "hiddenCategories",
