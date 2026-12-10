@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defined } from "../../lib/guards";
+import { NO_ISSUE_FILTERS } from "../../graph/visible";
 import {
   canSaveView,
   MAX_SAVED_VIEWS,
@@ -47,6 +48,18 @@ describe("saved views", () => {
     const scopes = parseSavedViews(JSON.parse(JSON.stringify([withSearch("is:open"), withSearch(""), withSearch(3)])))?.map((v) => v.scope);
     expect(scopes).toEqual([
       { mode: "jql", jql: "project = X", github: "is:open" },
+      { mode: "jql", jql: "project = X" },
+      { mode: "jql", jql: "project = X" },
+    ]);
+  });
+
+  it("keeps a query view's narrowing filters, and drops empty or malformed ones", () => {
+    const narrowed = (narrow: unknown): unknown => ({ ...view("Q"), scope: { mode: "jql", jql: "project = X", narrow } });
+    const scopes = parseSavedViews(
+      JSON.parse(JSON.stringify([narrowed({ hiddenCategories: ["done", "nope"] }), narrowed({}), narrowed("all")])),
+    )?.map((v) => v.scope);
+    expect(scopes).toEqual([
+      { mode: "jql", jql: "project = X", narrow: { ...NO_ISSUE_FILTERS, hiddenCategories: ["done"] } },
       { mode: "jql", jql: "project = X" },
       { mode: "jql", jql: "project = X" },
     ]);

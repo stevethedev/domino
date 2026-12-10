@@ -2,6 +2,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf } from "./config/types";
+import { buildGraph } from "./graph/buildGraph";
 import { collapseEpics, summaryUid } from "./graph/collapse";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
@@ -52,7 +53,7 @@ import { BrandMark } from "./ui/BrandMark";
 import { ISSUE_DETAIL_ID, TypeKey } from "./ui/IssueCard";
 import { IssueDetail, type IssueDetailData } from "./ui/IssueDetail";
 import { ConfigProblemBanner } from "./ui/ConfigProblemBanner";
-import { noSitesShown, overCapHeadline } from "./ui/canvasMessage";
+import { narrowingOf, noSitesShown, overCapHeadline, type Narrowing } from "./ui/canvasMessage";
 import { Toast, type ToastMessage } from "./ui/Toast";
 import { focusFirst } from "./ui/focusFirst";
 import { FocusRequestContext, focusRequest, type FocusRequest } from "./ui/focusRequest";
@@ -276,6 +277,35 @@ function Shell(): ReactElement {
   };
   const nodesByUid = useMemo(() => new Map(graph.nodes.map((n) => [n.uid, n])), [graph]);
   const loadedIssues = useMemo(() => graph.nodes.filter((n) => !n.ghost), [graph]);
+  // A query over the cap: the tickets its search found, so the filters can count them and narrow the load.
+  const overCap = domino.load.status === "done" && domino.load.result.kind === "overCap" ? domino.load.result : null;
+  const overviewIssues = useMemo(
+    () =>
+      overCap?.overview && domino.config
+        ? buildGraph({ sites: domino.config.sites, data: overCap.overview }).nodes.filter((n) => !n.ghost)
+        : undefined,
+    [overCap, domino.config],
+  );
+  const narrowing = overCap
+    ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
+    : ({ kind: "none" } as const);
+  const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
+  // Both buttons go away as the load starts: keep focus in reach on the Display section's toggle,
+  // which stays while the filters' own buttons (made from the tickets shown) can go with the tickets.
+  const focusDisplayToggle = (): void => {
+    document.querySelector<HTMLElement>('[data-section="display"] .sb-toggle')?.focus();
+  };
+  const loadNarrowed = (): void => {
+    if (!queryScope) return;
+    domino.applyScope({ ...queryScope, narrow: filters.issues });
+    focusDisplayToggle();
+  };
+  const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
+  const loadUnnarrowed = (): void => {
+    if (!loadedNarrowed) return;
+    domino.applyScope({ mode: "jql", jql: loadedNarrowed.jql, ...(loadedNarrowed.github ? { github: loadedNarrowed.github } : {}) });
+    focusDisplayToggle();
+  };
   // Ghosts too: they show a type letter as well.
   const issueTypes = useMemo(() => graph.nodes.map((n) => n.issueType), [graph]);
   /** Issues the filters leave on screen (implied-link hiding never removes an issue). */
@@ -784,7 +814,8 @@ function Shell(): ReactElement {
                     }
                   : undefined
               }
-              issues={loadedIssues}
+              issues={overviewIssues ?? loadedIssues}
+              loadedWithFilters={loadedNarrowed ? { onLoadAll: loadUnnarrowed } : undefined}
               impliedLinks={impliedLinkCount}
             />
           </SidebarSection>
@@ -874,6 +905,8 @@ function Shell(): ReactElement {
             onOpenSettings={() => {
               setSettingsOpen(true);
             }}
+            narrowing={narrowing}
+            onLoadNarrowed={loadNarrowed}
             hiddenByFilters={loadedIssues.length > 0 && !loadedIssues.some((n) => onScreenUids.has(n.uid)) ? loadedIssues.length : 0}
             onClearFilters={() => {
               setFilters({ ...filters, issues: NO_ISSUE_FILTERS });
@@ -933,6 +966,8 @@ function CanvasMessage({
   onOpenSettings,
   hiddenByFilters,
   onClearFilters,
+  narrowing,
+  onLoadNarrowed,
 }: {
   domino: ReturnType<typeof useDomino>;
   view: LoadView;
@@ -940,6 +975,9 @@ function CanvasMessage({
   /** How many loaded issues there are when the Display filters hide every one of them (else 0). */
   hiddenByFilters: number;
   onClearFilters: () => void;
+  /** Over the cap: what the Display filters would leave of the query, and loading just that. */
+  narrowing: Narrowing;
+  onLoadNarrowed: () => void;
 }): ReactElement | null {
   const { load, selectedSites, graph } = domino;
   const said = useAnnounced<HTMLDivElement>();
@@ -968,18 +1006,48 @@ function CanvasMessage({
         </button>
       </>
     );
-  } else if (load.status === "done" && load.result.kind === "overCap")
+  } else if (load.status === "done" && load.result.kind === "overCap") {
+    const limits = limitsOf(domino.config ?? {});
+    const raise = (
+      <button type="button" className="link-btn" onClick={onOpenSettings}>
+        raise the limit in Settings
+      </button>
+    );
     msg = (
       <>
-        <strong>{overCapHeadline(load.result)}</strong> Domino shows at most {limitsOf(domino.config ?? {}).maxTickets.toLocaleString()}.
-        Narrow the scope with a tighter JQL, an epic, or a smaller depth, or{" "}
-        <button type="button" className="link-btn" onClick={onOpenSettings}>
-          raise the limit in Settings
-        </button>
-        .
+        <strong>{overCapHeadline(load.result)}</strong> Domino shows at most {limits.maxTickets.toLocaleString()}.{" "}
+        {narrowing.kind === "fits" ? (
+          <>
+            With the Display filters, {narrowing.count.toLocaleString()} match.{" "}
+            <button type="button" className="primary" onClick={onLoadNarrowed}>
+              Load these {narrowing.count.toLocaleString()}
+            </button>
+          </>
+        ) : narrowing.kind === "over" ? (
+          <>
+            With the Display filters, {narrowing.count.toLocaleString()} still match: hide more to load them, or {raise}.
+          </>
+        ) : narrowing.kind === "links" ? (
+          <>
+            Hide more with the Display filters and{" "}
+            <button type="button" className="link-btn" onClick={onLoadNarrowed}>
+              load again
+            </button>
+            , or {raise}.
+          </>
+        ) : narrowing.kind === "incomplete" ? (
+          <>
+            A site&apos;s search stopped short of all its matching tickets, so the Display filters can&apos;t narrow this query. Narrow the
+            query itself, or {raise}.
+          </>
+        ) : load.result.overview ? (
+          <>Hide some with the Display filters to load the rest, narrow the query, or {raise}.</>
+        ) : (
+          <>Narrow the scope with a tighter JQL, an epic, or a smaller depth, or {raise}.</>
+        )}
       </>
     );
-  else if (load.status === "done" && load.result.kind === "ok" && graph.nodes.length === 0 && load.result.errors.length === 0)
+  } else if (load.status === "done" && load.result.kind === "ok" && graph.nodes.length === 0 && load.result.errors.length === 0)
     msg = "No tickets match this scope.";
   // Not over another scope's faded tickets; a refresh of this scope keeps them usable, so it says.
   else if (hiddenByFilters > 0 && !view.stale) {

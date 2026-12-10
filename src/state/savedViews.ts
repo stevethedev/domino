@@ -3,7 +3,7 @@ import { parseSortBy } from "../graph/sort";
 import type { SiteConfig } from "../config/types";
 import type { Scope } from "../data/MultiSiteLoader";
 import type { StatusCategory } from "../graph/types";
-import { NO_ISSUE_FILTERS, type IssueFilters } from "../graph/visible";
+import { hasIssueFilters, NO_ISSUE_FILTERS, type IssueFilters } from "../graph/visible";
 import { isOneOf } from "../lib/guards";
 import { isGroupBy, type Filters, type ViewOptions } from "../ui/Canvas";
 import { isViewMode, type ViewMode } from "../ui/ViewToggle";
@@ -37,8 +37,11 @@ const record = (v: unknown): Record<string, unknown> | undefined => (v && typeof
 function parseScope(raw: unknown): Scope | undefined {
   const r = record(raw);
   if (!r) return undefined;
-  if (r.mode === "jql" && str(r.jql))
-    return str(r.github) && r.github ? { mode: "jql", jql: r.jql, github: r.github } : { mode: "jql", jql: r.jql };
+  if (r.mode === "jql" && str(r.jql)) {
+    const query: Scope = str(r.github) && r.github ? { mode: "jql", jql: r.jql, github: r.github } : { mode: "jql", jql: r.jql };
+    const narrow = r.narrow === undefined ? NO_ISSUE_FILTERS : parseIssueFilters(r.narrow);
+    return hasIssueFilters(narrow) ? { ...query, narrow } : query;
+  }
   if (r.mode === "epic" && str(r.siteId) && str(r.key)) return { mode: "epic", siteId: r.siteId, key: r.key };
   if (r.mode === "seed" && str(r.siteId) && str(r.key) && typeof r.depth === "number")
     return { mode: "seed", siteId: r.siteId, key: r.key, depth: r.depth };

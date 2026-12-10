@@ -187,6 +187,7 @@ export function FilterPanel({
   epicFolds,
   issues,
   impliedLinks,
+  loadedWithFilters,
 }: {
   filters: Filters;
   onFilters: (f: Filters) => void;
@@ -198,6 +199,8 @@ export function FilterPanel({
   issues: readonly GraphNode[];
   /** How many drawn blocking links a longer chain implies (hidden when the switch is on). */
   impliedLinks: number;
+  /** Set when the query was loaded with filters: what they hid then wasn't loaded, and showing it takes a load without them. */
+  loadedWithFilters?: Readonly<{ onLoadAll: () => void }>;
 }): ReactElement {
   const f = filters.issues;
   const setIssues = (patch: Partial<IssueFilters>): void => {
@@ -212,6 +215,14 @@ export function FilterPanel({
   return (
     <>
       <h3 className="subhead">Tickets</h3>
+      {loadedWithFilters && (
+        <p className="hint">
+          Loaded with filters: the tickets they hid then aren&apos;t loaded, so showing a value again won&apos;t bring them back.{" "}
+          <button type="button" className="link-btn" onClick={loadedWithFilters.onLoadAll}>
+            Load the whole query
+          </button>
+        </p>
+      )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
         {categories.map((c) => (
           <button
