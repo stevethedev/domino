@@ -40,8 +40,8 @@ pub(crate) trait JiraBackend: Send + Sync {
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>>;
 }
 
-/// The JQL before any `ORDER BY` (any whitespace around the keywords, like the TS `combineJql`)
-/// outside quoted text, where a backslash escapes the next character.
+/// The JQL before any `ORDER BY` outside quoted text, where a backslash escapes the next character
+/// (any whitespace around the keywords, like the TS `combineJql`).
 pub(crate) fn strip_order_by(jql: &str) -> &str {
     let bytes = jql.as_bytes();
     let is_ws = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_whitespace);
