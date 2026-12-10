@@ -28,6 +28,10 @@ describe("overCapHeadline", () => {
     expect(overCapHeadline({ counted: "matches", count: 4000, more: true })).toBe("Too many tickets: more than 4,000 match.");
   });
 
+  it("says at least the count, not more, when a site's search failed: it may have matched none", () => {
+    expect(overCapHeadline({ counted: "matches", count: 17, more: true, uncounted: true })).toBe("Too many tickets: at least 17 match.");
+  });
+
   it("counts linked tickets when they're what went over", () => {
     expect(overCapHeadline({ counted: "nodes", count: 312, more: true })).toBe("Too many tickets: 312+ with the tickets they link to.");
   });

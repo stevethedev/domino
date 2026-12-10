@@ -26,7 +26,14 @@ export type SiteError = { siteId: string; message: string; incomplete?: true };
  * `maxOverview` each (`more` when a site had more than that). `nodes`: the scope's tickets fit, but with
  * the tickets they link to it went over, and loading stopped there (so there may be more).
  */
-export type OverCapCount = Readonly<{ counted: "matches" | "nodes"; count: number; more: boolean }>;
+export type OverCapCount = Readonly<{
+  counted: "matches" | "nodes";
+  count: number;
+  /** The count is short of the query's: a site had more, or went uncounted. */
+  more: boolean;
+  /** A site's search failed, so went uncounted: it may have matched none, so the count is at least, not more than. */
+  uncounted?: true;
+}>;
 
 export type LoadResult =
   { kind: "ok"; data: RawSiteData[]; errors: SiteError[] } | ({ kind: "overCap"; errors: SiteError[] } & OverCapCount);
@@ -62,7 +69,7 @@ export const isAbortError = (e: unknown): boolean => e instanceof Error && e.nam
 
 class OverCap extends Error {
   constructor(readonly over: OverCapCount) {
-    super(`${over.more ? "More than " : ""}${over.count} tickets`);
+    super(`${over.uncounted ? "At least " : over.more ? "More than " : ""}${over.count} tickets`);
   }
 }
 
@@ -230,7 +237,9 @@ class LoadRun {
     // A site past maxOverview (which is at least maxNodes) is over on its own, though its count stops at maxOverview.
     const more = done.some((s) => s.total === undefined && s.found.length > this.maxOverview);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
-    if (count > this.maxNodes || more) throw new OverCap({ counted: "matches", count, more: more || searched.includes("failed") });
+    const uncounted = searched.includes("failed");
+    if (count > this.maxNodes || more)
+      throw new OverCap({ counted: "matches", count, more: more || uncounted, ...(uncounted ? { uncounted: true } : {}) });
     await Promise.all(
       done.map(async ({ siteId, found, total }) => {
         const ok = await this.guard(siteId, () => this.addFull(siteId, found));
