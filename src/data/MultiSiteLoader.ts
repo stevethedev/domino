@@ -566,7 +566,7 @@ class LoadRun {
     ]);
     return {
       statuses: new Set(statuses.map((s) => s.name)),
-      priorities: new Set(getOrThrow(this.states, siteId).priorities.map((p) => p.name)),
+      priorities: new Set(getOrThrow(this.states, siteId).priorities.flatMap((p) => p.name ?? [])),
     };
   }
 

@@ -14,8 +14,18 @@ const CATEGORY_ID: Partial<Record<StatusCategory, number>> = { todo: 2, inprogre
 const jqlString = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const notIn = (field: string, values: readonly string[]): string => `${field} not in (${values.map(jqlString).join(", ")})`;
 
-/** The status and priority names a Jira site has, spelled as it spells them. */
-export type JiraNames = Readonly<{ statuses: Pick<ReadonlySet<string>, "has">; priorities: Pick<ReadonlySet<string>, "has"> }>;
+/** A Jira site's names for something, spelled as it spells them. */
+type Names = Pick<ReadonlySet<string>, "has"> & Iterable<string>;
+/** The status and priority names a Jira site has. */
+export type JiraNames = Readonly<{ statuses: Names; priorities: Names }>;
+
+/**
+ * The hidden names JQL can leave out: those the site spells the same way, and only when the filters
+ * hide every spelling the site has of them, as JQL drops them all (hiding "In Review" mustn't drop
+ * this site's "In review" too).
+ */
+const writable = (hidden: readonly string[], site: Names): string[] =>
+  hidden.filter((h) => site.has(h) && [...site].every((n) => n.toLowerCase() !== h.toLowerCase() || hidden.includes(n)));
 
 /**
  * JQL leaving out what the filters hide, or "" for none. JQL matches names in any case and the
@@ -29,9 +39,9 @@ export function narrowJql(f: IssueFilters, site: JiraNames): string {
   const clauses: string[] = [];
   const categories = f.hiddenCategories.flatMap((c) => CATEGORY_ID[c] ?? []);
   if (categories.length) clauses.push(`statusCategory not in (${categories.join(", ")})`);
-  const statuses = f.hiddenStatuses.filter((s) => site.statuses.has(s));
+  const statuses = writable(f.hiddenStatuses, site.statuses);
   if (statuses.length) clauses.push(notIn("status", statuses));
-  const priorities = f.hiddenPriorities.filter((p) => p !== NO_PRIORITY && site.priorities.has(p));
+  const priorities = writable(f.hiddenPriorities, site.priorities).filter((p) => p !== NO_PRIORITY);
   if (priorities.length && f.hiddenPriorities.includes(NO_PRIORITY)) clauses.push(notIn("priority", priorities));
   return clauses.join(" AND ");
 }

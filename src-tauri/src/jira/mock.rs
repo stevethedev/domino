@@ -87,11 +87,16 @@ enum Clause {
     Ignored,
 }
 
-/// Byte index of the ")" matching the "(" at `open`, skipping quoted text.
+/// Byte index of the ")" matching the "(" at `open`, skipping quoted text (where a backslash escapes the next character).
 fn closing_paren(s: &str, open: usize) -> Option<usize> {
-    let (mut depth, mut quote) = (0_i32, false);
+    let (mut depth, mut quote, mut escaped) = (0_i32, false, false);
     for (i, b) in s.bytes().enumerate().skip(open) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
         match b {
+            b'\\' if quote => escaped = true,
             b'"' => quote = !quote,
             b'(' if !quote => depth += 1,
             b')' if !quote => {
@@ -117,7 +122,7 @@ fn unwrap_parens(mut s: &str) -> &str {
     s
 }
 
-/// Splits on AND at paren depth 0, outside quotes; nested groups are flattened.
+/// Splits on AND at paren depth 0, outside quotes (where a backslash escapes the next character); nested groups are flattened.
 fn split_top_level_and(input: &str) -> Vec<String> {
     let normalized = input.split_whitespace().collect::<Vec<_>>().join(" ");
     let s = unwrap_parens(&normalized);
@@ -127,6 +132,7 @@ fn split_top_level_and(input: &str) -> Vec<String> {
     // Split points sit on ASCII spaces, so every `get` below lands on a char boundary.
     while let Some(&b) = bytes.get(i) {
         match b {
+            b'\\' if quote => i += 1, // an escaped character, which can't end the string
             b'"' => quote = !quote,
             b'(' if !quote => depth += 1,
             b')' if !quote => depth -= 1,
@@ -377,6 +383,12 @@ mod tests {
         );
         parse_jql("labels = x").unwrap_err();
         parse_jql("project = A OR project = B").unwrap_err();
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_a_string() {
+        assert_eq!(parse_jql(r#"project = CORE AND status not in ("Needs \"review") AND priority = High"#).unwrap().len(), 3);
+        assert_eq!(split_top_level_and(r#"(status = "a \")") AND priority = High"#), vec![r#"status = "a \")""#, "priority = High"]);
     }
 
     #[test]

@@ -13,7 +13,8 @@ import { narrowGitHub, narrowJql, type JiraNames } from "../narrowQuery";
 
 const hide = (patch: Partial<IssueFilters>): IssueFilters => ({ ...NO_ISSUE_FILTERS, ...patch });
 // A site that spells every name the tests hide as they do.
-const ANY_NAMES = { statuses: { has: (): boolean => true }, priorities: { has: (): boolean => true } } satisfies JiraNames;
+const anySpelling = { has: (): boolean => true, [Symbol.iterator]: (): Iterator<string> => [].values() };
+const ANY_NAMES = { statuses: anySpelling, priorities: anySpelling } satisfies JiraNames;
 
 describe("narrowJql", () => {
   it("writes nothing for filters that hide nothing", () => {
@@ -31,6 +32,14 @@ describe("narrowJql", () => {
     expect(
       narrowJql(hide({ hiddenStatuses: ["In review", "In Review", "Merged"], hiddenPriorities: ["low", "Low", NO_PRIORITY] }), names),
     ).toBe('status not in ("In Review") AND priority not in ("Low")');
+  });
+
+  it("leaves a status to Domino when the site has another spelling of it the filters show, as JQL would drop both", () => {
+    const names = { statuses: new Set(["In Review", "In review"]), priorities: new Set(["Low", "low"]) };
+    expect(narrowJql(hide({ hiddenStatuses: ["In Review"], hiddenPriorities: ["Low", NO_PRIORITY] }), names)).toBe("");
+    expect(narrowJql(hide({ hiddenStatuses: ["In Review", "In review"], hiddenPriorities: ["Low", "low", NO_PRIORITY] }), names)).toBe(
+      'status not in ("In Review", "In review") AND priority not in ("Low", "low")',
+    );
   });
 
   it("escapes quotes and backslashes in names", () => {

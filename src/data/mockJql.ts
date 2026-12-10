@@ -21,7 +21,7 @@ const EVALUATED: ReadonlySet<string> = new Set<Field>([
 const isEvaluated = (f: string): f is Field => EVALUATED.has(f);
 const IGNORED = new Set(["updated", "created", "sprint", "assignee", "reporter"]);
 
-/** Splits on AND at paren depth 0 (outside quotes); unwraps fully parenthesized groups. */
+/** Splits on AND at paren depth 0 (outside quoted strings, where a backslash escapes the next character); unwraps fully parenthesized groups. */
 export function splitTopLevelAnd(input: string): string[] {
   let s = input.replace(/\s+/g, " ").trim();
   while (s.startsWith("(") && closingParen(s, 0) === s.length - 1) s = s.slice(1, -1).trim();
@@ -31,7 +31,9 @@ export function splitTopLevelAnd(input: string): string[] {
   let start = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === '"') quote = !quote;
+    // A backslash in a string escapes the next character, which can't end it.
+    if (quote && c === "\\") i++;
+    else if (c === '"') quote = !quote;
     else if (!quote && c === "(") depth++;
     else if (!quote && c === ")") depth--;
     else if (!quote && depth === 0 && s.slice(i, i + 5).toLowerCase() === " and ") {
@@ -51,7 +53,9 @@ function closingParen(s: string, open: number): number {
   let depth = 0;
   let quote = false;
   for (let i = open; i < s.length; i++) {
-    if (s[i] === '"') quote = !quote;
+    // A backslash in a string escapes the next character, which can't end it.
+    if (quote && s[i] === "\\") i++;
+    else if (s[i] === '"') quote = !quote;
     else if (!quote && s[i] === "(") depth++;
     else if (!quote && s[i] === ")" && --depth === 0) return i;
   }

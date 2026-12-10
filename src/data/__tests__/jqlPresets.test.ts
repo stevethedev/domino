@@ -37,6 +37,9 @@ describe("mock JQL", () => {
   });
 
   it("splits a value list only on commas outside quotes", () => {
+    // An escaped quote doesn't end the string, so the clause after it stays its own.
+    expect(parseMockJql('project = CORE AND status not in ("Needs \\"review") AND priority = High')).toHaveLength(3);
+    expect(splitTopLevelAnd('(status = "a \\")") AND priority = High')).toEqual(['status = "a \\")"', "priority = High"]);
     expect(parseMockJql('status not in ("Ready, waiting", "Say \\"a, b\\"", Done)')).toEqual([
       { field: "status", negate: true, values: ["ready, waiting", 'say "a, b"', "done"] },
     ]);
