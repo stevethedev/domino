@@ -189,6 +189,25 @@ describe("countNote", () => {
     );
   });
 
+  it("doesn't say the whole query was counted while a value marked – wasn't", () => {
+    // Other: a site couldn't count it, and no ticket searched has it.
+    expect(countNote({ Other: partial(0) }, [["Other", null]], false)).toBe(
+      "The sites couldn't count these on the whole query; those marked – weren't counted",
+    );
+    // b: the same; c: past the values counted, so its tickets searched stand in.
+    expect(
+      countNote(
+        { a: exact(3), b: partial(0) },
+        [
+          ["a", 1],
+          ["b", null],
+          ["c", 1],
+        ],
+        false,
+      ),
+    ).toBe("Counted on the sites, for the whole query; those marked + are at least that many, and those marked – weren't counted");
+  });
+
   it("doesn't say the whole query was counted when no value was", () => {
     // GitHub's assignees: a site can't count any of them.
     expect(
