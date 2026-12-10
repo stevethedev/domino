@@ -134,6 +134,11 @@ describe("projectsNamedIn", () => {
     expect(projectsNamedIn("project = 'WEB' AND project in ('CORE', 'PAY')")).toEqual(["WEB", "CORE", "PAY"]);
   });
 
+  it("reads a list past a parenthesis or comma inside a quoted name", () => {
+    expect(projectsNamedIn('project in ("Operations (EU)", WEB)')).toEqual(["WEB"]);
+    expect(projectsNamedIn("project in ('Ops, EU', CORE, \"a) b\")")).toEqual(["CORE"]);
+  });
+
   it("skips what isn't a key, and other fields that end in project", () => {
     expect(projectsNamedIn('project in ("My Project", 12) AND parentProject = CORE AND project not in (X)')).toEqual([]);
   });
