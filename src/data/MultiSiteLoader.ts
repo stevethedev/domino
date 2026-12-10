@@ -37,7 +37,10 @@ export type SiteError = { siteId: string; message: string; incomplete?: true };
 export type OverCapCount = Readonly<{
   counted: "matches" | "nodes";
   count: number;
+  /** The count is short of the query's: a site had more, or went uncounted. */
   more: boolean;
+  /** A site's search failed, so went uncounted: it may have matched none, so the count is at least, not more than. */
+  uncounted?: true;
   short?: true;
   /** The issue filters the sites' searches left out what they could of: what the overview lacks. */
   searchedWith?: IssueFilters;
@@ -92,7 +95,7 @@ class OverCap extends Error {
     readonly over: OverCapCount,
     readonly overview?: RawSiteData[],
   ) {
-    super(`${over.more ? "More than " : ""}${over.count} tickets`);
+    super(`${over.uncounted ? "At least " : over.more ? "More than " : ""}${over.count} tickets`);
   }
 }
 
@@ -295,13 +298,15 @@ class LoadRun {
     const kept = sized.map((s) => ({ ...s, found: more ? s.found : this.narrowed(s.siteId, s.found, narrow) }));
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
+    const uncounted = searched.includes("failed");
     if (count > this.maxNodes || more) {
       const about = more ? await this.estimate(done) : undefined;
       throw new OverCap(
         {
           counted: "matches",
           count,
-          more: more || searched.includes("failed"),
+          more: more || uncounted,
+          ...(uncounted ? { uncounted: true } : {}),
           ...(anyShort ? { short: true } : {}),
           ...(filtering ? { searchedWith: narrow } : {}),
           ...(about === undefined ? {} : { about }),
@@ -326,7 +331,9 @@ class LoadRun {
       );
     } catch (e) {
       // Over with the tickets they link to: the filters can still count, and narrow, what the search found.
-      if (e instanceof OverCap && !e.overview) throw new OverCap(e.over, await this.overviewOf(done));
+      // A site cut short still is, so the UI says the search is incomplete rather than offering to narrow it.
+      if (e instanceof OverCap && !e.overview)
+        throw new OverCap({ ...e.over, ...(anyShort ? { short: true } : {}) }, await this.overviewOf(done));
       throw e;
     }
   }
@@ -435,7 +442,8 @@ class LoadRun {
     await Promise.all(searched.map((s) => this.ensurePriorities(s.siteId)));
     return searched.map(({ siteId, found }) => ({
       siteId,
-      issues: [...found],
+      // Without their links, so building the overview's nodes makes no placeholders or edges past the cap.
+      issues: found.map((i) => ({ ...i, fields: { ...i.fields, issuelinks: [] } })),
       remoteLinks: {},
       linkTypes: DEFAULT_LINK_TYPES,
       priorities: getOrThrow(this.states, siteId).priorities,
@@ -568,7 +576,7 @@ class LoadRun {
     ]);
     return {
       statuses: new Set(statuses.map((s) => s.name)),
-      priorities: new Set(getOrThrow(this.states, siteId).priorities.map((p) => p.name)),
+      priorities: new Set(getOrThrow(this.states, siteId).priorities.flatMap((p) => p.name ?? [])),
     };
   }
 
