@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { issueNode } from "../../graph/buildGraph";
-import { NO_ISSUE_FILTERS, NO_PRIORITY, passesIssueFilters, type IssueFilters } from "../../graph/visible";
-import { getOrThrow } from "../../lib/guards";
+import { NO_ISSUE_FILTERS, NO_PRIORITY, UNASSIGNED, passesIssueFilters, type IssueFilters } from "../../graph/visible";
+import type { GraphNode } from "../../graph/types";
+import { defined, getOrThrow } from "../../lib/guards";
 import { FixtureSource } from "../FixtureSource";
 import { FixtureGitHubApi } from "../github/FixtureGitHubApi";
 import { GitHubSource } from "../github/GitHubSource";
@@ -9,7 +10,7 @@ import { combineGitHubQuery } from "../github/query";
 import type { JiraSource } from "../JiraSource";
 import { combineJql } from "../jqlPresets";
 import { mockConfig, mockGitHub, mockLinkTypes, mockSites } from "../mockData";
-import { narrowGitHub, narrowJql, type JiraNames } from "../narrowQuery";
+import { assigneeAccountsOf, narrowGitHub, narrowJql, type JiraNames } from "../narrowQuery";
 
 const hide = (patch: Partial<IssueFilters>): IssueFilters => ({ ...NO_ISSUE_FILTERS, ...patch });
 // A site that spells every name the tests hide as they do.
@@ -52,8 +53,54 @@ describe("narrowJql", () => {
     expect(narrowJql(hide({ hiddenPriorities: [NO_PRIORITY] }), ANY_NAMES)).toBe("");
   });
 
-  it("leaves assignees to Domino", () => {
-    expect(narrowJql(hide({ hiddenAssignees: ["Ada", ""] }), ANY_NAMES)).toBe("");
+  it("leaves out assignees by account id, keeping unassigned tickets unless they're hidden", () => {
+    const accounts = { Ada: ["acc-ada", "acc-ada-2"], Bo: ["acc-bo"] };
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }), ANY_NAMES, accounts)).toBe(
+      '(assignee not in ("acc-ada", "acc-ada-2") OR assignee is EMPTY)',
+    );
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Bo", UNASSIGNED] }), ANY_NAMES, accounts)).toBe(
+      'assignee not in ("acc-ada", "acc-ada-2", "acc-bo")',
+    );
+    expect(narrowJql(hide({ hiddenAssignees: [UNASSIGNED] }), ANY_NAMES)).toBe("assignee is not EMPTY");
+  });
+
+  it("reads only a site's own names, so one like constructor without ids is left to Domino", () => {
+    expect(narrowJql(hide({ hiddenAssignees: ["constructor", "toString"] }), ANY_NAMES, {})).toBe("");
+  });
+
+  it("leaves a hidden assignee without known account ids to Domino", () => {
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada"] }), ANY_NAMES)).toBe("");
+    expect(narrowJql(hide({ hiddenAssignees: ["Ada", "Cy"] }), ANY_NAMES, { Ada: ["acc-ada"] })).toBe(
+      '(assignee not in ("acc-ada") OR assignee is EMPTY)',
+    );
+  });
+});
+
+describe("assigneeAccountsOf", () => {
+  const sites = mockConfig.sites;
+  const node = (siteId: string, assigneeName?: string, assigneeAccountId?: string, ghost = false): GraphNode =>
+    ({ siteId, assigneeName, assigneeAccountId, ghost }) as GraphNode;
+
+  it("collects the ids behind hidden names on Jira sites, from full tickets and what's known", () => {
+    const nodes = [
+      node("acme", "Ada", "acc-ada"),
+      node("acme", "Ada", "acc-ada-2"),
+      node("acme", "Bo", "acc-bo"), // not hidden
+      node("acme", "Ada", "acc-ghost", true),
+      node("gh", "Ada", "ada-login"), // GitHub: left out
+      node("acme"),
+    ];
+    expect(assigneeAccountsOf(nodes, ["Ada", "Cy", UNASSIGNED], sites, { acme: { Cy: ["acc-cy"], Bo: ["acc-bo"] } })).toEqual({
+      acme: { Ada: ["acc-ada", "acc-ada-2"], Cy: ["acc-cy"] },
+    });
+    expect(assigneeAccountsOf(nodes, [], sites)).toEqual({});
+  });
+
+  it("forgets a known id the tickets now show under another name, as Jira would leave out that name's tickets", () => {
+    const nodes = [node("acme", "Bo", "acc-ada")]; // Ada's account, renamed Bo
+    expect(assigneeAccountsOf(nodes, ["Ada"], sites, { acme: { Ada: ["acc-ada", "acc-ada-2"] } })).toEqual({
+      acme: { Ada: ["acc-ada-2"] },
+    });
   });
 });
 
@@ -77,7 +124,12 @@ describe("narrowed searches keep everything the filters show", () => {
   const jira = new FixtureSource(mockSites, mockLinkTypes);
   const github = new GitHubSource(new FixtureGitHubApi(mockGitHub));
 
-  async function check(source: JiraSource, siteId: string, base: string, narrowed: (f: IssueFilters) => string): Promise<number> {
+  async function check(
+    source: JiraSource,
+    siteId: string,
+    base: string,
+    narrowed: (f: IssueFilters, nodes: readonly GraphNode[]) => string,
+  ): Promise<number> {
     const site = getOrThrow(sites, siteId);
     const all = (await source.fetchByJql(siteId, base)).issues;
     const nodes = all.map((i) => issueNode(i, site));
@@ -86,11 +138,15 @@ describe("narrowed searches keep everything the filters show", () => {
       ...[...new Set(nodes.map((n) => n.statusName))].map((s) => hide({ hiddenStatuses: [s] })),
       ...[...new Set(nodes.map((n) => n.issueType))].map((t) => hide({ hiddenTypes: [t] })),
       ...[...new Set(nodes.map((n) => n.priority?.name ?? NO_PRIORITY))].map((p) => hide({ hiddenPriorities: [p, NO_PRIORITY] })),
+      ...[...new Set(nodes.map((n) => n.assigneeName ?? UNASSIGNED))].flatMap((a) => [
+        hide({ hiddenAssignees: [a] }),
+        hide({ hiddenAssignees: [a, UNASSIGNED] }),
+      ]),
     ];
     let narrowedAny = 0;
     for (const f of filters) {
       const shown = nodes.filter((n) => passesIssueFilters(n, f)).map((n) => n.key);
-      const found = (await source.fetchByJql(siteId, narrowed(f))).issues.map((i) => i.key);
+      const found = (await source.fetchByJql(siteId, narrowed(f, nodes))).issues.map((i) => i.key);
       expect(found, JSON.stringify(f)).toEqual(expect.arrayContaining(shown));
       if (found.length < all.length) narrowedAny++;
     }
@@ -100,7 +156,22 @@ describe("narrowed searches keep everything the filters show", () => {
   it("on Jira", async () => {
     const site = getOrThrow(sites, "acme");
     const base = site.baseJql ?? "";
-    expect(await check(jira, "acme", base, (f) => combineJql(base, narrowJql(f, ANY_NAMES)))).toBeGreaterThan(0);
+    const narrowed = (f: IssueFilters, nodes: readonly GraphNode[]): string =>
+      combineJql(base, narrowJql(f, ANY_NAMES, assigneeAccountsOf(nodes, f.hiddenAssignees, mockConfig.sites).acme));
+    expect(await check(jira, "acme", base, narrowed)).toBeGreaterThan(0);
+  });
+
+  it("on Jira, leaving out exactly the hidden assignees", async () => {
+    const site = getOrThrow(sites, "acme");
+    const base = site.baseJql ?? "";
+    const nodes = (await jira.fetchByJql("acme", base)).issues.map((i) => issueNode(i, site));
+    const name = defined(nodes.find((n) => n.assigneeName)?.assigneeName, "an assignee");
+    for (const hiddenAssignees of [[name], [name, UNASSIGNED], [UNASSIGNED]]) {
+      const f = hide({ hiddenAssignees });
+      const jql = combineJql(base, narrowJql(f, ANY_NAMES, assigneeAccountsOf(nodes, hiddenAssignees, mockConfig.sites).acme));
+      const shown = nodes.filter((n) => passesIssueFilters(n, f)).map((n) => n.key);
+      expect((await jira.fetchByJql("acme", jql)).issues.map((i) => i.key).sort(), jql).toEqual(shown.sort());
+    }
   });
 
   it("keeps GitHub issues with a type of their own when Issue is hidden", async () => {

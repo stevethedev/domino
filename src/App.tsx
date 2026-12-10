@@ -3,6 +3,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
+import { assigneeAccountsOf } from "./data/narrowQuery";
 import { collapseEpics, summaryUid } from "./graph/collapse";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
@@ -300,7 +301,15 @@ function Shell(): ReactElement {
   };
   const loadNarrowed = (): void => {
     if (!queryScope) return;
-    domino.applyScope({ ...queryScope, narrow: filters.issues });
+    // The account ids behind the hidden assignees, from every ticket seen, so Jira can leave them out too.
+    const accounts = assigneeAccountsOf(
+      [...(overviewIssues ?? []), ...loadedIssues],
+      filters.issues.hiddenAssignees,
+      domino.config?.sites ?? [],
+      queryScope.narrowAccounts,
+    );
+    const { narrowAccounts: _old, ...base } = queryScope;
+    domino.applyScope({ ...base, narrow: filters.issues, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
     focusDisplayToggle();
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;

@@ -338,7 +338,7 @@ describe("MultiSiteLoader", () => {
   });
 
   it("can't narrow what a site cut short by a filter its search can't express, so the scope stays over the cap", async () => {
-    // Assignees aren't written into the search (JQL wants account ids), so only Domino can drop them.
+    // An assignee with no known account id isn't written into the search (JQL wants ids), so only Domino can drop it.
     const narrow = { ...NO_ISSUE_FILTERS, hiddenAssignees: ["Nobody Here"] };
     const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 12 }).load(
       { mode: "jql", jql: "", narrow },
@@ -375,6 +375,22 @@ describe("MultiSiteLoader", () => {
     const nodes = buildGraph({ sites, data: res.data }).nodes.filter((n) => !n.ghost);
     expect(nodes.length).toBeGreaterThan(0);
     expect(nodes.every((n) => n.statusCategory === "todo")).toBe(true);
+  });
+
+  it("leaves out hidden assignees on the sites whose account ids it was given", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const search = vi.spyOn(inner, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenAssignees: ["Priya Raman"] };
+    const narrowAccounts = { acme: { "Priya Raman": ["acc-priya-raman"] } };
+    const res = await new MultiSiteLoader(inner).load({ mode: "jql", jql: "", narrow, narrowAccounts }, selected, sites);
+    expect(search.mock.calls.map((c) => c[1]).slice(0, 2)).toEqual([
+      '(project in (CORE, WEB)) AND ((assignee not in ("acc-priya-raman") OR assignee is EMPTY))',
+      "project in (PAY, CORE)",
+    ]);
+    if (res.kind !== "ok") throw new Error(`expected ok, got ${JSON.stringify(res)}`);
+    const nodes = buildGraph({ sites, data: res.data }).nodes.filter((n) => !n.ghost);
+    expect(nodes.some((n) => n.assigneeName === undefined)).toBe(true);
+    expect(nodes.some((n) => n.assigneeName === "Priya Raman")).toBe(false);
   });
 
   it("refuses to load more than the node cap, counting ghosts", async () => {
