@@ -92,6 +92,9 @@ export class RoutingSource implements JiraSource {
   fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<SearchResult> {
     return this.for(siteId).fetchByJql(siteId, jql, maxResults);
   }
+  countByJql(siteId: string, jql: string): Promise<number> {
+    return this.for(siteId).countByJql(siteId, jql);
+  }
   fetchByKeys(siteId: string, keys: readonly string[], filter?: string): Promise<RawIssue[]> {
     return this.for(siteId).fetchByKeys(siteId, keys, filter);
   }

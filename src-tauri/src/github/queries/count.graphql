@@ -1,0 +1,6 @@
+# How many issues and pull requests a search matches. GitHub rejects `first: 0`, so it asks for one.
+query Count($q: String!) {
+  search(type: ISSUE_ADVANCED, query: $q, first: 1) {
+    issueCount
+  }
+}

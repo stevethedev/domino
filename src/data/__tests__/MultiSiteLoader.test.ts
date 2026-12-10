@@ -32,6 +32,7 @@ describe("MultiSiteLoader", () => {
         seen.push(`${s}: ${j}`);
         return inner.fetchByJql(s, j, m);
       },
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k, f) => inner.fetchByKeys(s, k, f),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),
@@ -101,6 +102,7 @@ describe("MultiSiteLoader", () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k, f) => inner.fetchByKeys(s, k, f),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),
@@ -133,8 +135,17 @@ describe("MultiSiteLoader", () => {
     const inner = new FixtureSource(mockSites, mockLinkTypes);
     const search = vi.spyOn(inner, "fetchByJql");
     const res = await new MultiSiteLoader(inner, { maxNodes: 10, maxOverview: 12 }).load({ mode: "jql", jql: "" }, selected, sites);
-    expect(search.mock.calls.map((c) => c[2])).toEqual([13, 13]);
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+    // The fixture's count searches too, without a limit; the loader's own searches stop at the limit.
+    expect(search.mock.calls.map((c) => c[2]).filter((max) => max !== undefined)).toEqual([13, 13]);
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true, about: 17 + 11 });
+  });
+
+  it("leaves the estimate out when a site can't make one", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    vi.spyOn(inner, "countByJql").mockRejectedValue(new Error("no count here"));
+    const res = await new MultiSiteLoader(inner, { maxNodes: 10, maxOverview: 12 }).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(res).toMatchObject({ kind: "overCap", more: true });
+    expect(res).not.toHaveProperty("about");
   });
 
   it("counts the matches as over, not the links, when a site has just one more than both limits", async () => {
@@ -177,8 +188,6 @@ describe("MultiSiteLoader", () => {
       const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
       const res = await new MultiSiteLoader(shortOf(11), { maxNodes: 50 }).load({ mode: "jql", jql: "", narrow }, selected, sites);
       if (res.kind !== "ok") throw new Error("expected ok");
-      // Done tickets too: narrowing what it returned can't say what the rest would bring.
-      expect(res.data.find((d) => d.siteId === "acme")?.issues.length).toBeGreaterThanOrEqual(17);
       expect(res.errors).toEqual([
         { siteId: "partner", message: expect.stringContaining("only 5 of the 11") as unknown, incomplete: true },
       ]);
@@ -282,15 +291,90 @@ describe("MultiSiteLoader", () => {
     expect(open.length).toBeLessThan(28);
   });
 
-  it("can't narrow a search a site cut short, so the scope stays over the cap", async () => {
-    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const, "todo" as const, "inprogress" as const] };
+  it("asks a Jira site to leave out only the hidden statuses it spells the same way", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const named: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchStatuses: () => Promise.resolve([{ id: "3", name: "In Progress" }]),
+    });
+    const search = vi.spyOn(named, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenStatuses: ["In Progress", "in progress", "Merged"] };
+    await new MultiSiteLoader(named).load(
+      { mode: "jql", jql: "", narrow },
+      selected.filter((s) => s.id === "acme"),
+      sites,
+    );
+    expect(search.mock.calls[0]?.[1]).toBe('(project in (CORE, WEB)) AND (status not in ("In Progress"))');
+  });
+
+  it("names no status in a Jira site's search when the site can't list its statuses, and still loads", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const unlisted: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchStatuses: () => Promise.reject(new Error("403")),
+    });
+    const search = vi.spyOn(unlisted, "fetchByJql");
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenStatuses: ["In Progress"] };
+    const acme = selected.filter((s) => s.id === "acme");
+    const res = await new MultiSiteLoader(unlisted).load({ mode: "jql", jql: "", narrow }, acme, sites);
+    expect(search.mock.calls[0]?.[1]).toBe("project in (CORE, WEB)");
+    expect(res).toMatchObject({ kind: "ok", errors: [] });
+  });
+
+  it("searches a site again without the filters' clauses when it rejects them, and filters what it finds", async () => {
+    // As Jira answers a status or type it doesn't have (another site's, say): the whole search fails.
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const strict = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: (s: string, j: string, m?: number) =>
+        s === "acme" && j.includes("not in")
+          ? Promise.reject(new Error("The value 'Merged' does not exist for the field 'status'."))
+          : inner.fetchByJql(s, j, m),
+    });
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const] };
+    const res = await new MultiSiteLoader(strict).load({ mode: "jql", jql: "", narrow }, selected, sites);
+    if (res.kind !== "ok") throw new Error("expected ok");
+    expect(res.errors).toEqual([]);
+    const acme = res.data.find((d) => d.siteId === "acme")?.issues ?? [];
+    expect(acme.length).toBeGreaterThan(0);
+    expect(acme.every((i) => i.fields.status?.statusCategory?.key !== "done")).toBe(true);
+  });
+
+  it("can't narrow what a site cut short by a filter its search can't express, so the scope stays over the cap", async () => {
+    // Assignees aren't written into the search (JQL wants account ids), so only Domino can drop them.
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenAssignees: ["Nobody Here"] };
     const res = await new MultiSiteLoader(new FixtureSource(mockSites, mockLinkTypes), { maxNodes: 10, maxOverview: 12 }).load(
       { mode: "jql", jql: "", narrow },
       selected,
       sites,
     );
     // At least what the search found, as the filters can't say what the rest would show.
-    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true });
+    expect(res).toMatchObject({ kind: "overCap", counted: "matches", count: 12 + 11, more: true, searchedWith: narrow });
+  });
+
+  it("asks each site to leave out what the filters hide, so a search cut short can come back complete", async () => {
+    // Without links, so what loads is just what the searches find.
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const unlinked: JiraSource = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchByJql: async (s: string, j: string, m?: number) => {
+        const res = await inner.fetchByJql(s, j, m);
+        return { ...res, issues: res.issues.map((i) => ({ ...i, fields: { ...i.fields, issuelinks: [] } })) };
+      },
+      fetchRemoteLinks: () => Promise.resolve([]),
+    });
+    const search = vi.spyOn(unlinked, "fetchByJql");
+    const limits = { maxNodes: 14, maxOverview: 14 };
+    // Unfiltered, Acme's 17 tickets cut its search short.
+    const all = await new MultiSiteLoader(unlinked, limits).load({ mode: "jql", jql: "" }, selected, sites);
+    expect(all).toMatchObject({ kind: "overCap", counted: "matches", more: true });
+    search.mockClear();
+    const narrow = { ...NO_ISSUE_FILTERS, hiddenCategories: ["done" as const, "inprogress" as const] };
+    const res = await new MultiSiteLoader(unlinked, limits).load({ mode: "jql", jql: "", narrow }, selected, sites);
+    expect(search.mock.calls.map((c) => c[1])).toEqual([
+      "(project in (CORE, WEB)) AND (statusCategory not in (3, 4))",
+      "(project in (PAY, CORE)) AND (statusCategory not in (3, 4))",
+    ]);
+    if (res.kind !== "ok") throw new Error(`expected ok, got ${JSON.stringify(res)}`);
+    const nodes = buildGraph({ sites, data: res.data }).nodes.filter((n) => !n.ghost);
+    expect(nodes.length).toBeGreaterThan(0);
+    expect(nodes.every((n) => n.statusCategory === "todo")).toBe(true);
   });
 
   it("refuses to load more than the node cap, counting ghosts", async () => {
@@ -351,6 +435,7 @@ describe("MultiSiteLoader", () => {
       };
     const src: JiraSource = {
       fetchByJql: (s, j, m) => slow(s, () => inner.fetchByJql(s, j, m))(),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k, f) => slow(s, () => inner.fetchByKeys(s, k, f))(),
       fetchEpic: (s, k) => slow(s, () => inner.fetchEpic(s, k))(),
       fetchIssue: (s, k) => slow(s, () => inner.fetchIssue(s, k))(),
@@ -379,6 +464,7 @@ function watched(onCall: () => void, failSites: ReadonlySet<string> = new Set())
     };
   return {
     fetchByJql: via((s, j, m) => inner.fetchByJql(s, j, m)),
+    countByJql: () => Promise.resolve(0),
     fetchByKeys: via((s, k, f) => inner.fetchByKeys(s, k, f)),
     fetchEpic: via((s, k, f) => inner.fetchEpic(s, k, f)),
     fetchIssue: via((s, k) => inner.fetchIssue(s, k)),
@@ -542,6 +628,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const asked: string[] = [];
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k) => {
         asked.push(`${s}: ${k.join(",")}`);
         return Promise.resolve([]);
@@ -574,6 +661,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const asked: string[] = [];
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k) => {
         asked.push(`${s}: ${k.join(",")}`);
         return Promise.resolve(s === "old" ? [renamed] : s === "hedge" ? [issue("hedge-lang/x#1")] : []);
@@ -611,6 +699,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const inner = new FixtureSource({ core: linkedByUrl }, mockLinkTypes);
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s) =>
         Promise.resolve(s === "core" ? [] : [{ ...issue("hedge-lang/x#1"), ...(s === "old" ? { aliases: ["old-org/x#1"] } : {}) }]),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
@@ -654,6 +743,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const inner = new FixtureSource({ core: { issues: [issue("CORE-1")], remoteLinks: {} } }, mockLinkTypes);
     return {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s, k) => {
         asked.push(`${s}: ${k.join(",")}`);
         return s === "core" ? inner.fetchByKeys(s, k) : Promise.resolve([renamed]);
@@ -723,6 +813,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     let hedgeLinksTo = "CORE-1";
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s) => {
         if (s === "hedge") hedgeLinksTo = "CORE-2";
         return Promise.resolve(s === "core" ? [] : [{ ...issue("hedge-lang/x#1"), ...(s === "old" ? { aliases: ["old-org/x#1"] } : {}) }]);
@@ -765,6 +856,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
       // Both old names (the repo was renamed twice) answer, in one batch, as the same ticket.
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: (s) => Promise.resolve(s === "old" ? [asNew(["old-org/a#1"]), asNew(["old-org/b#1"])] : s === "hedge" ? [asNew()] : []),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),
@@ -796,6 +888,7 @@ describe("MultiSiteLoader with several sites on one address", () => {
     const inner = new FixtureSource({ core: linkedByUrl }, mockLinkTypes);
     const source: JiraSource = {
       fetchByJql: (s, j, m) => inner.fetchByJql(s, j, m),
+      countByJql: () => Promise.resolve(0),
       fetchByKeys: () => Promise.resolve([{ ...issue("hedge-lang/x#1"), aliases: ["old-org/x#1"] }]),
       fetchEpic: (s, k, f) => inner.fetchEpic(s, k, f),
       fetchIssue: (s, k) => inner.fetchIssue(s, k),

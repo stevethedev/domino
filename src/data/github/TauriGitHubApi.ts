@@ -7,6 +7,9 @@ export class TauriGitHubApi implements GitHubApi {
   search(siteId: string, query: string, maxResults?: number): Promise<GhSearchPage> {
     return invoke("gh_search", { siteId, query, maxResults });
   }
+  count(siteId: string, query: string): Promise<number> {
+    return invoke("gh_count", { siteId, query });
+  }
   issues(siteId: string, keys: readonly string[]): Promise<GhNode[]> {
     return invoke("gh_issues", { siteId, keys });
   }

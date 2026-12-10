@@ -9,8 +9,9 @@ import { getOrThrow } from "../lib/guards";
 import { errorMessage } from "./errors";
 import { combineGitHubQuery } from "./github/query";
 import { combineJql } from "./jqlPresets";
+import { narrowGitHub, narrowJql, type JiraNames } from "./narrowQuery";
 import type { JiraSource, SearchResult } from "./JiraSource";
-import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData } from "./jiraTypes";
+import type { RawIssue, RawLinkType, RawPriority, RawRemoteLink, RawSiteData, RawStatusDef } from "./jiraTypes";
 import { coverageOf, linkedSite, siblingsOf, siteForKey } from "./siteScope";
 import { exampleKey, isTicketKey } from "./ticketKey";
 
@@ -39,6 +40,10 @@ export type OverCapCount = Readonly<{
   /** A site's search failed, so went uncounted: it may have matched none, so the count is at least, not more than. */
   uncounted?: true;
   short?: true;
+  /** The issue filters the sites' searches left out what they could of: what the overview lacks. */
+  searchedWith?: IssueFilters;
+  /** With `more`: about how many tickets the query matches, as the sites estimate it (when they could). */
+  about?: number;
 }>;
 
 export type LoadResult =
@@ -47,8 +52,9 @@ export type LoadResult =
       kind: "overCap";
       errors: SiteError[];
       /**
-       * In query mode: every ticket the search found (before `narrow`), without links, so the issue
-       * filters can show what's in it. Not kept in the ticket cache.
+       * In query mode: every ticket the search found (before Domino drops what `narrow` hides, after
+       * the sites left out what they could), without links, so the issue filters can show what's in
+       * it. Not kept in the ticket cache.
        */
       overview?: RawSiteData[];
     } & OverCapCount);
@@ -102,6 +108,9 @@ type SiteState = {
 };
 type Ref = { siteId: string; key: string };
 
+/** One site's answer to a JQL load's search: the query it ran, what it returned, and its total where it says one. */
+type SiteSearch = Readonly<{ siteId: string; query: string; found: RawIssue[]; total: number | undefined }>;
+
 /**
  * Fans out to the selected sites in parallel (at most N concurrent requests per site),
  * collects per-site errors without failing the whole load, and enforces the node cap
@@ -140,6 +149,7 @@ export class MultiSiteLoader {
   }
 }
 
+/** `query` with the clauses leaving out what the filters hide, in the site's kind of search. */
 class LoadRun {
   private readonly states = new Map<string, SiteState>();
   private readonly limits = new Map<string, LimitFunction>();
@@ -230,38 +240,47 @@ class LoadRun {
   /**
    * Searches every site first, so a query over the cap is counted across all of them (up to
    * `maxOverview` each) before any ticket's links are loaded; only a query that fits loads further.
-   * `narrow` keeps the tickets the issue filters show, which only works on a complete search: with
-   * a site cut short, what it left out can't be filtered, so the scope stays over the cap.
+   * `narrow` keeps the tickets the issue filters show: each site's search leaves out what it can
+   * of what they hide (narrowJql, narrowGitHub), and Domino drops the rest. That only works on a
+   * complete search: with a site cut short, what it left out can't be filtered, so the scope
+   * stays over the cap. The overview is then of the narrowed search.
    */
   private async jql(jql: string, github: string, narrow?: IssueFilters): Promise<void> {
     const searched = await Promise.all(
-      [...this.states.values()].map(
-        async ({ site }): Promise<{ siteId: string; found: RawIssue[]; total?: number } | "no query" | "failed"> => {
-          const isGitHub = siteKindOf(site) === "github";
-          const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
-          if (!q) {
-            const kind = isGitHub ? "GitHub search" : "JQL";
-            this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
-            return "no query";
-          }
-          let result: SearchResult = { issues: [] };
-          const ok = await this.guard(site.id, async () => {
-            result = await this.call(site.id, () => this.source.fetchByJql(site.id, q, this.maxOverview + 1));
+      [...this.states.values()].map(async ({ site }): Promise<SiteSearch | "no query" | "failed"> => {
+        const isGitHub = siteKindOf(site) === "github";
+        const q = isGitHub ? combineGitHubQuery(site.baseJql ?? "", github) : combineJql(site.baseJql ?? "", jql);
+        if (!q) {
+          const kind = isGitHub ? "GitHub search" : "JQL";
+          this.fail(site.id, `Nothing to load: type a ${kind} query above, or set this site's "Always filter by" ${kind} in Settings`);
+          return "no query";
+        }
+        // The site leaves out what it can of what the filters hide; `narrowed` drops the rest.
+        const narrowed =
+          !narrow || !hasIssueFilters(narrow)
+            ? q
+            : isGitHub
+              ? combineGitHubQuery(q, narrowGitHub(narrow))
+              : combineJql(q, narrowJql(narrow, await this.jiraNames(site.id)));
+        const search = (query: string): Promise<SearchResult> =>
+          this.call(site.id, () => this.source.fetchByJql(site.id, query, this.maxOverview + 1));
+        let query = narrowed;
+        let result: SearchResult = { issues: [] };
+        const ok = await this.guard(site.id, async () => {
+          result = await search(narrowed).catch((e: unknown) => {
+            if (narrowed === q || e instanceof Aborted || e instanceof OverCap) throw e;
+            // Jira rejects a status, type or priority it doesn't have (another site's): Domino filters instead.
+            query = q;
+            return search(q);
           });
-          return ok ? { siteId: site.id, found: result.issues, total: result.total } : "failed";
-        },
-      ),
+        });
+        return ok ? { siteId: site.id, query, found: result.issues, total: result.total } : "failed";
+      }),
     );
     const done = searched.filter((s) => typeof s === "object");
     // A site stopped short when GitHub's search (at most 1,000) returned fewer than its total, or Jira's
     // had more than maxOverview (which is at least maxNodes, so that site is over on its own).
-    const sized = done.map(({ siteId, found, total }) => ({
-      siteId,
-      total,
-      returned: found.length,
-      short: total === undefined ? found.length > this.maxOverview : total > found.length,
-      found,
-    }));
+    const sized = done.map((s) => ({ ...s, returned: s.found.length, short: this.isShort(s) }));
     const anyShort = sized.some((s) => s.short);
     const filtering = narrow !== undefined && hasIssueFilters(narrow);
     // A site short of a total it didn't say has more than was counted.
@@ -273,7 +292,8 @@ class LoadRun {
     const count = kept.reduce((n, s) => n + (s.short ? (s.total ?? this.maxOverview) : s.found.length), 0);
     // A site whose search failed went uncounted, so an over-cap count is a lower bound; the failure alone isn't over.
     const uncounted = searched.includes("failed");
-    if (count > this.maxNodes || more)
+    if (count > this.maxNodes || more) {
+      const about = more ? await this.estimate(done) : undefined;
       throw new OverCap(
         {
           counted: "matches",
@@ -281,9 +301,12 @@ class LoadRun {
           more: more || uncounted,
           ...(uncounted ? { uncounted: true } : {}),
           ...(anyShort ? { short: true } : {}),
+          ...(filtering ? { searchedWith: narrow } : {}),
+          ...(about === undefined ? {} : { about }),
         },
         await this.overviewOf(done),
       );
+    }
     try {
       await Promise.all(
         kept.map(async ({ siteId, found, returned, total, short }) => {
@@ -379,6 +402,32 @@ class LoadRun {
     if (!narrow || !hasIssueFilters(narrow)) return [...found];
     const { site } = getOrThrow(this.states, siteId);
     return found.filter((i) => passesIssueFilters(issueNode(i, site), narrow));
+  }
+
+  /**
+   * About how many tickets the searches match: the sites' own estimate for any that had more than
+   * was searched, the rest as found. Undefined when a site couldn't say (an estimate is only a nicety).
+   */
+  private async estimate(searched: readonly SiteSearch[]): Promise<number | undefined> {
+    try {
+      const counts = await Promise.all(
+        searched.map((s) =>
+          // A site that says its total (GitHub) needs no second search.
+          s.total === undefined && this.isShort(s)
+            ? this.call(s.siteId, () => this.source.countByJql(s.siteId, s.query))
+            : Promise.resolve(s.total ?? s.found.length),
+        ),
+      );
+      return counts.reduce((a, b) => a + b, 0);
+    } catch (e) {
+      if (e instanceof Aborted) throw e;
+      return undefined;
+    }
+  }
+
+  /** Whether a site's search stopped before all it matched: past its total, or (with none) past `maxOverview`. */
+  private isShort({ found, total }: SiteSearch): boolean {
+    return total === undefined ? found.length > this.maxOverview : total > found.length;
   }
 
   /** What a search over the cap found, as site data without links, with each site's priority order for the filters. */
@@ -507,6 +556,21 @@ class LoadRun {
       this.linkTypesLoaded.set(siteId, p);
     }
     return p;
+  }
+
+  /** The site's status and priority names, for the filters' search clauses: none it couldn't list. */
+  private async jiraNames(siteId: string): Promise<JiraNames> {
+    const [statuses] = await Promise.all([
+      this.call(siteId, () => this.source.fetchStatuses(siteId)).catch((e: unknown): RawStatusDef[] => {
+        if (e instanceof Aborted) throw e;
+        return [];
+      }),
+      this.ensurePriorities(siteId),
+    ]);
+    return {
+      statuses: new Set(statuses.map((s) => s.name)),
+      priorities: new Set(getOrThrow(this.states, siteId).priorities.flatMap((p) => p.name ?? [])),
+    };
   }
 
   private ensurePriorities(siteId: string): Promise<void> {

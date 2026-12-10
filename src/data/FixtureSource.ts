@@ -25,6 +25,10 @@ export class FixtureSource implements JiraSource {
     return s;
   }
 
+  async countByJql(siteId: string, jql: string): Promise<number> {
+    return (await this.fetchByJql(siteId, jql)).issues.length;
+  }
+
   /** No total, as Jira's search gives none. */
   fetchByJql(siteId: string, jql: string, maxResults?: number): Promise<SearchResult> {
     return settle(() => {

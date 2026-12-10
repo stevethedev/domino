@@ -13,8 +13,12 @@ export function noSitesShown(sites: readonly SiteConfig[]): "none" | "all off" |
 export function overCapHeadline(over: OverCapCount): string {
   const n = over.count.toLocaleString();
   if (over.counted === "nodes") return `Too many tickets: ${n}+ with the tickets they link to.`;
+  // A failed site's estimate is missing too, so only the lower bound holds.
   if (over.uncounted) return `Too many tickets: at least ${n} match.`;
-  return over.more ? `Too many tickets: more than ${n} match.` : `Too many tickets: ${n} match.`;
+  if (!over.more) return `Too many tickets: ${n} match.`;
+  return over.about !== undefined && over.about > over.count
+    ? `Too many tickets: about ${over.about.toLocaleString()} match.`
+    : `Too many tickets: more than ${n} match.`;
 }
 
 /**
@@ -29,6 +33,22 @@ export type Narrowing =
   | Readonly<{ kind: "incomplete" }>
   | Readonly<{ kind: "links" }>;
 
+const HIDDEN_LISTS = [
+  "hiddenCategories",
+  "hiddenStatuses",
+  "hiddenTypes",
+  "hiddenAssignees",
+  "hiddenPriorities",
+] as const satisfies readonly (keyof IssueFilters)[];
+
+/** Whether `filters` show a ticket `searched` hid: one the search they narrowed left out. */
+const showsMoreThan = (filters: IssueFilters, searched: IssueFilters): boolean =>
+  HIDDEN_LISTS.some((list) => {
+    const hiddenNow: readonly string[] = filters[list];
+    const hiddenThen: readonly string[] = searched[list];
+    return hiddenThen.some((v) => !hiddenNow.includes(v));
+  });
+
 export function narrowingOf(
   over: OverCapCount,
   overview: readonly GraphNode[] | undefined,
@@ -36,10 +56,10 @@ export function narrowingOf(
   maxTickets: number,
 ): Narrowing {
   if (!overview) return { kind: "none" };
-  if (over.short) return { kind: "incomplete" };
-  if (over.counted === "nodes") return { kind: "links" };
-  if (over.more) return { kind: "incomplete" };
+  // A search cut short can't be completed by hiding more and loading again, so it isn't `links`.
+  if (over.counted === "nodes" && !over.short) return { kind: "links" };
   if (!hasIssueFilters(filters)) return { kind: "none" };
+  if (over.more || over.short || (over.searchedWith && showsMoreThan(filters, over.searchedWith))) return { kind: "incomplete" };
   const count = overview.filter((n) => passesIssueFilters(n, filters)).length;
   return { kind: count <= maxTickets ? "fits" : "over", count };
 }

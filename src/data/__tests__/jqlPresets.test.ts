@@ -14,6 +14,17 @@ describe("combineJql", () => {
     );
     expect(combineJql("", "statusCategory != Done")).toBe("statusCategory != Done");
     expect(combineJql("project = A", "")).toBe("project = A");
+    // Only an ORDER BY outside quoted text, where an escaped quote doesn't end the string.
+    expect(combineJql("project = A", 'summary ~ "please order by rank"')).toBe('(project = A) AND (summary ~ "please order by rank")');
+    expect(combineJql("", 'summary ~ "a \\" order by x" ORDER BY rank')).toBe('summary ~ "a \\" order by x" ORDER BY rank');
+    // A single-quoted string too, where a double quote is just a character.
+    expect(combineJql("project = A", `status = 'Needs 12" bolt' ORDER BY updated`)).toBe(
+      `(project = A) AND (status = 'Needs 12" bolt') ORDER BY updated`,
+    );
+    expect(combineJql("project = A", "summary ~ 'please order by rank'")).toBe("(project = A) AND (summary ~ 'please order by rank')");
+    expect(combineJql("project = A", 'summary ~ "a \\" order by x" ORDER BY rank')).toBe(
+      '(project = A) AND (summary ~ "a \\" order by x") ORDER BY rank',
+    );
     expect(combineJql("ORDER BY rank", "")).toBe("ORDER BY rank");
   });
 
@@ -36,6 +47,15 @@ describe("mock JQL", () => {
     ]);
   });
 
+  it("splits a value list only on commas outside quotes", () => {
+    // An escaped quote doesn't end the string, so the clause after it stays its own.
+    expect(parseMockJql('project = CORE AND status not in ("Needs \\"review") AND priority = High')).toHaveLength(3);
+    expect(splitTopLevelAnd('(status = "a \\")") AND priority = High')).toEqual(['status = "a \\")"', "priority = High"]);
+    expect(parseMockJql('status not in ("Ready, waiting", "Say \\"a, b\\"", Done)')).toEqual([
+      { field: "status", negate: true, values: ["ready, waiting", 'say "a, b"', "done"] },
+    ]);
+  });
+
   it("matches issueLinkType by direction", () => {
     const acme = mockSites.acme.issues;
     const blocks = parseMockJql("issueLinkType = blocks");
@@ -46,6 +66,17 @@ describe("mock JQL", () => {
     );
     expect(matchesMockJql(web2, blocks)).toBe(false);
     expect(matchesMockJql(web2, blocked)).toBe(true);
+  });
+
+  it("doesn't match a ticket without the field to a negated clause, as Jira doesn't", () => {
+    const core1 = defined(
+      mockSites.acme.issues.find((i) => i.key === "CORE-1"),
+      "CORE-1",
+    );
+    const none = { ...core1, fields: { ...core1.fields, priority: undefined } };
+    expect(matchesMockJql(none, parseMockJql("priority != Low"))).toBe(false);
+    expect(matchesMockJql(none, parseMockJql("priority not in (Low)"))).toBe(false);
+    expect(matchesMockJql(none, parseMockJql("priority in (Low)"))).toBe(false);
   });
 
   it("rejects what it can't evaluate", () => {

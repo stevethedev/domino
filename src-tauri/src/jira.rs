@@ -15,6 +15,8 @@ pub(crate) type JiraResult<T> = Result<T, String>;
 pub(crate) trait JiraBackend: Send + Sync {
     /// Issues matching `jql`, paging until done or `max_results` is reached.
     async fn search(&self, site: &SiteConfig, jql: &str, max_results: Option<usize>) -> JiraResult<Vec<Value>>;
+    /// About how many issues match `jql`, without fetching them (`POST /rest/api/3/search/approximate-count`).
+    async fn count(&self, site: &SiteConfig, jql: &str) -> JiraResult<u64>;
     /// `{ "epic": Issue, "children": [Issue] }`. `filter` (JQL) is `ANDed` onto `parent = KEY`.
     async fn epic(&self, site: &SiteConfig, key: &str, filter: Option<&str>) -> JiraResult<Value>;
     async fn issue(&self, site: &SiteConfig, key: &str) -> JiraResult<Value>;
@@ -38,7 +40,9 @@ pub(crate) trait JiraBackend: Send + Sync {
     async fn priorities(&self, site: &SiteConfig) -> JiraResult<Vec<Value>>;
 }
 
-/// The JQL before any `ORDER BY` (any whitespace around the keywords, like the TS `combineJql`).
+/// The JQL before any `ORDER BY` outside quoted text (in `"` or `'`, where a backslash escapes the
+/// next character and the other quote is just a character), with any whitespace around the keywords,
+/// like the TS `combineJql`.
 pub(crate) fn strip_order_by(jql: &str) -> &str {
     let bytes = jql.as_bytes();
     let is_ws = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_whitespace);
@@ -49,9 +53,21 @@ pub(crate) fn strip_order_by(jql: &str) -> &str {
         }
         i
     };
-    for i in 0..bytes.len() {
+    // The quote that opened the string we're in, if any.
+    let (mut quote, mut escaped) = (None::<u8>, false);
+    for (i, &b) in bytes.iter().enumerate() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, b) {
+            (Some(_), b'\\') => escaped = true,
+            (Some(q), _) if b == q => quote = None,
+            (None, b'"' | b'\'') => quote = Some(b),
+            _ => {}
+        }
         let starts_clause = i == 0 || is_ws(i - 1);
-        if !starts_clause || !at_word(i, b"order") {
+        if quote.is_some() || !starts_clause || !at_word(i, b"order") {
             continue;
         }
         let by = skip_ws(i + 5);
@@ -92,6 +108,13 @@ mod tests {
         assert_eq!(strip_order_by("project = A"), "project = A");
         assert_eq!(strip_order_by("reorder = x"), "reorder = x");
         assert_eq!(strip_order_by("summary = orderly"), "summary = orderly");
+        // Only an ORDER BY outside quoted text, where an escaped quote doesn't end the string.
+        let quoted = r#"project = CORE AND summary ~ "please order by rank""#;
+        assert_eq!(strip_order_by(quoted), quoted);
+        assert_eq!(strip_order_by(r#"summary ~ "a \" order by x" ORDER BY rank"#), r#"summary ~ "a \" order by x""#);
+        // A single-quoted string too, where a double quote is just a character.
+        assert_eq!(strip_order_by(r#"status = 'Needs 12" bolt' ORDER BY updated"#), r#"status = 'Needs 12" bolt'"#);
+        assert_eq!(strip_order_by("summary ~ 'please order by rank'"), "summary ~ 'please order by rank'");
     }
 
     #[test]

@@ -17,6 +17,7 @@ const PULL_FRAGMENTS: &str = include_str!("github/queries/pull_fragments.graphql
 const SEARCH: &str = include_str!("github/queries/search.graphql");
 const SUB_ISSUES: &str = include_str!("github/queries/sub_issues.graphql");
 const VIEWER: &str = include_str!("github/queries/viewer.graphql");
+const COUNT: &str = include_str!("github/queries/count.graphql");
 
 /// Most keys looked up in one request (each is its own aliased field).
 pub(crate) const KEY_BATCH: usize = 50;
@@ -40,6 +41,8 @@ pub(crate) trait GitHubBackend: Send + Sync {
     async fn search(&self, site: &SiteConfig, query: &str, max_results: Option<usize>) -> GitHubResult<Vec<Value>> {
         Ok(self.search_page(site, query, max_results).await?.nodes)
     }
+    /// How many issues and pull requests a GitHub search matches, without fetching them.
+    async fn count(&self, site: &SiteConfig, query: &str) -> GitHubResult<u64>;
     /// Issues and pull requests by key (`owner/repo#12`), each with the key it was asked for as `requestedKey`
     /// (a renamed repo or moved issue answers under another). Ones that don't exist, or can't be seen, are left out.
     async fn issues(&self, site: &SiteConfig, keys: &[String]) -> GitHubResult<Vec<Value>>;
@@ -89,6 +92,10 @@ pub(crate) fn search_query() -> String {
 
 pub(crate) fn sub_issues_query() -> String {
     format!("{SUB_ISSUES}\n{ISSUE_FRAGMENTS}")
+}
+
+pub(crate) const fn count_query() -> &'static str {
+    COUNT
 }
 
 pub(crate) const fn viewer_query() -> &'static str {

@@ -31,8 +31,15 @@ describe("overCapHeadline", () => {
     expect(overCapHeadline({ counted: "matches", count: 4000, more: true })).toBe("Too many tickets: more than 4,000 match.");
   });
 
+  it("gives the sites' estimate when they made one", () => {
+    expect(overCapHeadline({ counted: "matches", count: 4000, more: true, about: 14_210 })).toBe("Too many tickets: about 14,210 match.");
+  });
+
   it("says at least the count, not more, when a site's search failed: it may have matched none", () => {
     expect(overCapHeadline({ counted: "matches", count: 17, more: true, uncounted: true })).toBe("Too many tickets: at least 17 match.");
+    expect(overCapHeadline({ counted: "matches", count: 17, more: true, uncounted: true, about: 900 })).toBe(
+      "Too many tickets: at least 17 match.",
+    );
   });
 
   it("counts linked tickets when they're what went over", () => {
@@ -64,6 +71,17 @@ describe("narrowingOf", () => {
     expect(narrowingOf({ counted: "nodes", count: 9, more: true }, undefined, hideDone, 2)).toEqual({ kind: "none" });
   });
 
+  it("can't count what a search the filters narrowed left out, once they show more than it did", () => {
+    const searched = { ...matches, searchedWith: { ...NO_ISSUE_FILTERS, hiddenCategories: ["inprogress" as const] } };
+    // In Progress was hidden from the search but shows now: the overview doesn't have those tickets.
+    expect(narrowingOf(searched, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
+    // Hiding at least what the search did, the overview has every ticket that could show.
+    expect(narrowingOf(searched, nodes, { ...NO_ISSUE_FILTERS, hiddenCategories: ["done", "inprogress"] }, 2)).toEqual({
+      kind: "fits",
+      count: 2,
+    });
+  });
+
   it("can't count a search that stopped short of its exact total, as GitHub's does at 1,000", () => {
     expect(narrowingOf({ ...matches, short: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
     // Even when the ones they link to went over: hiding more or loading again can't complete the search.
@@ -72,6 +90,7 @@ describe("narrowingOf", () => {
 
   it("can't count a search a site cut short", () => {
     expect(narrowingOf({ ...matches, more: true }, nodes, hideDone, 2)).toEqual({ kind: "incomplete" });
-    expect(narrowingOf({ ...matches, more: true }, nodes, NO_ISSUE_FILTERS, 2)).toEqual({ kind: "incomplete" });
+    // Without filters, the canvas offers them: they narrow the search itself, so it may then end.
+    expect(narrowingOf({ ...matches, more: true }, nodes, NO_ISSUE_FILTERS, 2)).toEqual({ kind: "none" });
   });
 });

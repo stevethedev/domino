@@ -17,12 +17,24 @@ export const DEFAULT_PRESET_ID = "open-blockers";
 
 export const presetById = (id: string | undefined): JqlPreset => JQL_PRESETS.find((p) => p.id === id) ?? JQL_PRESETS[0];
 
-const ORDER_BY = /(?:^|\s+)order\s+by\s+[\s\S]*$/i;
+const ORDER_BY = /^order\s+by\s/i;
 
+/**
+ * The JQL split at its ORDER BY, found outside quoted text (in `"` or `'`, where a backslash escapes
+ * the next character and the other quote is just a character).
+ */
 function splitOrderBy(jql: string): [where: string, orderBy: string] {
   const t = jql.trim();
-  const m = ORDER_BY.exec(t);
-  return m ? [t.slice(0, m.index).trim(), m[0].trim()] : [t, ""];
+  // The quote that opened the string we're in, if any.
+  let quote: string | null = null;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (quote && c === "\\") i++;
+    else if (quote) quote = c === quote ? null : quote;
+    else if (c === '"' || c === "'") quote = c;
+    else if ((i === 0 || /\s/.test(t[i - 1])) && ORDER_BY.test(t.slice(i))) return [t.slice(0, i).trim(), t.slice(i).trim()];
+  }
+  return [t, ""];
 }
 
 /** `key in (...)`, limited by the site's filter: tickets the filter excludes aren't returned. */
