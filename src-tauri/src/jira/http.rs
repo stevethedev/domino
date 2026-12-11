@@ -15,7 +15,9 @@ use async_trait::async_trait;
 use base64::Engine;
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// `customfield_10014` is the legacy "Epic Link" field, a fallback for epics on older company-managed projects.
@@ -49,6 +51,9 @@ pub(crate) struct HttpBackend {
     config: Arc<ConfigHandle>,
     /// Base for retry backoff; shortened in tests.
     backoff: Duration,
+    /// Per site, a hash of the credential Jira said may browse users: an empty user search with it
+    /// needs no second ask. Only a yes is kept, so a refused account keeps getting told why.
+    browses_users: Mutex<HashMap<String, u64>>,
 }
 
 struct Target {
@@ -68,7 +73,7 @@ pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
 
 impl HttpBackend {
     pub(crate) fn new(http: reqwest::Client, secrets: Arc<dyn SecretStore>, oauth: Arc<OAuth>, config: Arc<ConfigHandle>) -> Self {
-        Self { http, secrets, oauth, config, backoff: Duration::from_secs(1) }
+        Self { http, secrets, oauth, config, backoff: Duration::from_secs(1), browses_users: Mutex::default() }
     }
 
     #[cfg(test)]
@@ -94,6 +99,28 @@ impl HttpBackend {
                 Ok(Target { base: format!("{}/ex/jira/{cloud_id}", self.oauth.api_base()), auth: format!("Bearer {token}") })
             }
         }
+    }
+
+    /// Whether the site's account may browse users, asked once per credential (a new token asks again).
+    async fn check_browses_users(&self, site: &SiteConfig) -> JiraResult<()> {
+        let target = self.target(site).await?;
+        let mut hasher = DefaultHasher::new();
+        (&target.base, &target.auth).hash(&mut hasher);
+        let credential = hasher.finish();
+        if self.browses_users().get(&site.id) == Some(&credential) {
+            return Ok(());
+        }
+        let perms = self.send(site, Method::GET, "/rest/api/3/mypermissions?permissions=USER_PICKER", None).await?;
+        if perms.pointer("/permissions/USER_PICKER/havePermission").and_then(Value::as_bool) != Some(true) {
+            return Err(format!("{} can't list users: the account needs Jira's \"Browse users and groups\" permission", site.label));
+        }
+        self.browses_users().insert(site.id.clone(), credential);
+        Ok(())
+    }
+
+    /// Only a cache: a panic while it was held leaves nothing to undo.
+    fn browses_users(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.browses_users.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn discover_cloud_id(&self, site: &SiteConfig) -> JiraResult<String> {
@@ -209,7 +236,7 @@ fn describe_error(site: &SiteConfig, status: StatusCode, detail: &Value) -> Stri
 /// Pages can split one issue's history; join entries for the same issue id.
 fn merge_changelogs(logs: Vec<Value>) -> Vec<Value> {
     let mut order: Vec<String> = Vec::new();
-    let mut by_id: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+    let mut by_id: HashMap<String, Vec<Value>> = HashMap::new();
     for log in logs {
         let id = match log.get("issueId") {
             Some(Value::String(s)) => s.clone(),
@@ -324,10 +351,7 @@ impl JiraBackend for HttpBackend {
         let users = v.as_array().cloned().unwrap_or_default();
         // Jira answers with nobody, not an error, when the account may not browse users: tell the two apart.
         if users.is_empty() {
-            let perms = self.send(site, Method::GET, "/rest/api/3/mypermissions?permissions=USER_PICKER", None).await?;
-            if perms.pointer("/permissions/USER_PICKER/havePermission").and_then(Value::as_bool) != Some(true) {
-                return Err(format!("{} can't list users: the account needs Jira's \"Browse users and groups\" permission", site.label));
-            }
+            self.check_browses_users(site).await?;
         }
         Ok(users)
     }
@@ -647,6 +671,29 @@ mod tests {
             .mount(&f.server)
             .await;
         assert!(f.backend.find_users(&acme(&f), "Ada").await.unwrap().is_empty(), "with the permission, nobody has the name");
+    }
+
+    #[tokio::test]
+    async fn find_users_checks_a_granted_permission_once_per_credential() {
+        let f = fixture().await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/user/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&f.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/mypermissions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "permissions": { "USER_PICKER": { "havePermission": true } } })))
+            // Once for the first token, however many names it misses; once more for a new one.
+            .expect(2)
+            .mount(&f.server)
+            .await;
+        for name in ["Ada", "Bo", "Cy"] {
+            assert!(f.backend.find_users(&acme(&f), name).await.unwrap().is_empty());
+        }
+        f.backend.secrets.set("DOMINO_ACME_TOKEN", "tok-456").unwrap();
+        assert!(f.backend.find_users(&acme(&f), "Ada").await.unwrap().is_empty());
+        f.server.verify().await;
     }
 
     #[tokio::test]
