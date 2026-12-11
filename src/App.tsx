@@ -303,9 +303,11 @@ function Shell(): ReactElement {
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
   // No assignee account ids: those on the searched tickets may miss another account with the same
   // name, which the filters would count under it, so named assignees count from what was searched.
+  // No site counting either when a site's search failed: its tickets aren't among the searches,
+  // so their sums would miss them while saying they're for the whole query.
   const valueCounter = useValueCounts(
     jiraSource,
-    cutShort && overCap?.searches,
+    cutShort && !overCap?.uncounted ? overCap?.searches : undefined,
     domino.config?.sites ?? NO_SITES,
     NO_ACCOUNTS,
     cutShort?.nodes ?? NO_NODES,
