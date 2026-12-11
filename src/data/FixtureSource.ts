@@ -13,6 +13,9 @@ import type { MockSite } from "./mockData";
 import { combineJql, keysJql } from "./jqlPresets";
 import { matchesMockJql, parseMockJql } from "./mockJql";
 
+/** The longest name a user search takes, in code points (as the Rust core's `is_user_query`). */
+const MAX_USER_QUERY = 255;
+
 /** Runs `fn` as an async method body would: a throw becomes a rejection, never a synchronous exception. */
 export const settle = <T>(fn: () => T): Promise<T> =>
   new Promise((resolve) => {
@@ -102,6 +105,8 @@ export class FixtureSource implements JiraSource {
   /** The fixtures' assignees, reporters and signed-in user whose name or email contains `query`, any case (as the Rust mock does). */
   findUsers(siteId: string, query: string): Promise<RawUser[]> {
     return settle(() => {
+      // As the live search: a blank name, or one longer than a display name can be, is no search.
+      if (!query.trim() || Array.from(query).length > MAX_USER_QUERY) throw new Error("A user search needs a name");
       const site = this.site(siteId);
       const q = query.toLowerCase();
       const people = [...site.issues.flatMap((i) => [i.fields.assignee, i.fields.reporter]), site.myself];
