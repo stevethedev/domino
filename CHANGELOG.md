@@ -1,5 +1,37 @@
 # domino
 
+## 0.9.0
+
+### Minor Changes
+
+- [#59](https://github.com/stevethedev/domino/pull/59) [`48b2d49`](https://github.com/stevethedev/domino/commit/48b2d495c89bd08bda1eb09be76925df81b0cacb) Thanks [@stevethedev](https://github.com/stevethedev)! - The ticket limit is now a setting. Settings → Limits sets how many tickets a scope may show (300 by default) and how far each site is searched when a query has more. A query over the limit now says how many tickets it matches ("Too many tickets: 1,240 match") instead of "301+", and links to the setting.
+
+- [#60](https://github.com/stevethedev/domino/pull/60) [`1488a1b`](https://github.com/stevethedev/domino/commit/1488a1b521b2e1fac4b1c5c2bf3bfc0536528f2c) Thanks [@stevethedev](https://github.com/stevethedev)! - A query with too many tickets can now be narrowed with the Display filters. While it's over the limit, the filters list and count every ticket the query matched; once they bring it under, **Load these** loads just the tickets they show. A query loaded this way says so in the filter panel, with a way to load the whole query again, and saved views keep it.
+
+- [#61](https://github.com/stevethedev/domino/pull/61) [`c5e7424`](https://github.com/stevethedev/domino/commit/c5e7424f545f11afdeded42240f17dc8ccb7a3b2) Thanks [@stevethedev](https://github.com/stevethedev)! - A query loaded with filters now asks each site to leave out what they hide, where its search can say so exactly, so a query too big to count can come back small enough to narrow ("Search again with the filters"). The query editor shows about how many tickets each site matches as you type, and says when that's more than Domino shows. A query with more tickets than were searched gives the sites' estimate ("about 14,200 match"), not just "more than".
+
+### Patch Changes
+
+- [#69](https://github.com/stevethedev/domino/pull/69) [`2e07f7d`](https://github.com/stevethedev/domino/commit/2e07f7d711b9d7cd0ffa530f9667fca6073f2f31) Thanks [@stevethedev](https://github.com/stevethedev)! - When a query is too big to search in full, a filter menu with more than 40 values now counts past the first 40 on the sites: those one by one, the rest in groups within 40 more searches, so the many values with no tickets (such as people who could be assigned but aren't) are usually settled and left out.
+
+- [#64](https://github.com/stevethedev/domino/pull/64) [`40a74bd`](https://github.com/stevethedev/domino/commit/40a74bd55f037cfe0245434d746e874362d887fc) Thanks [@stevethedev](https://github.com/stevethedev)! - When a query is too big to search in full, the Display filters now count their values on the sites, for the whole query: the status pills right away, and each menu when you open it. Values a site can't count exactly keep the count from the tickets searched.
+
+- [#68](https://github.com/stevethedev/domino/pull/68) [`d53f162`](https://github.com/stevethedev/domino/commit/d53f162d59d0c2c3cab79c3d3cbce5686b43cae7) Thanks [@stevethedev](https://github.com/stevethedev)! - When a query is too big to search in full, the Assignee filter now also lists who the Jira sites say can be assigned the query's projects, including projects the query names but the tickets searched didn't reach. Once the menu is counted on the sites, anyone with no tickets in the query is left out.
+
+- [#67](https://github.com/stevethedev/domino/pull/67) [`aa3449b`](https://github.com/stevethedev/domino/commit/aa3449bb2bda28c5d43772edd613c3311e98ed00) Thanks [@stevethedev](https://github.com/stevethedev)! - When a query is too big to search in full, the Assignee filter's counts on the sites now look each name up on every Jira site, so a person is counted on the sites whose searched tickets didn't show them too (and as none where nobody has the name). The counts are exact across Jira sites, instead of marked +.
+
+- [#65](https://github.com/stevethedev/domino/pull/65) [`b41627c`](https://github.com/stevethedev/domino/commit/b41627c5d831e7469c35008c586c7e1069048d2d) Thanks [@stevethedev](https://github.com/stevethedev)! - In the Display filters, a count the sites couldn't give in full for the whole query is now marked + (as in "9+"): it's at least that many, with the tickets searched standing in for a site that couldn't count, so there may be more.
+
+- [#71](https://github.com/stevethedev/domino/pull/71) [`28c97c6`](https://github.com/stevethedev/domino/commit/28c97c604d6d8892f088a33ba956aa7f9a385918) Thanks [@stevethedev](https://github.com/stevethedev)! - While loading with filters looks up the hidden assignees first, its button says "Looking up hidden assignees…" and ignores further clicks.
+
+- [#70](https://github.com/stevethedev/domino/pull/70) [`c1988c0`](https://github.com/stevethedev/domino/commit/c1988c0e426abf388a166f38fa1a9144365fbcd2) Thanks [@stevethedev](https://github.com/stevethedev)! - Loading with filters now looks each hidden assignee up on every Jira site, so a site's search leaves out their tickets even when no ticket Domino has seen showed their account there.
+
+- [#62](https://github.com/stevethedev/domino/pull/62) [`1f1bca3`](https://github.com/stevethedev/domino/commit/1f1bca370a3970730d25e1e6f4fbe463690a989b) Thanks [@stevethedev](https://github.com/stevethedev)! - Hiding assignees in a query's filters now leaves their tickets out of each Jira site's search too, so "Search again with the filters" can bring a big query under the limit by assignee. GitHub assignees are still filtered by Domino, since a GitHub ticket can have several.
+
+- [#63](https://github.com/stevethedev/domino/pull/63) [`16acab0`](https://github.com/stevethedev/domino/commit/16acab0b954ee0c5f4fac112ab08892aeceae5c1) Thanks [@stevethedev](https://github.com/stevethedev)! - When a query is too big to search in full, the Display filters now also list the issue types, statuses and priorities the sites have for its projects, not just the ones on the tickets searched, so you can hide them before loading. Values none of the searched tickets have show "–" instead of a count.
+
+- [#75](https://github.com/stevethedev/domino/pull/75) [`3f159ed`](https://github.com/stevethedev/domino/commit/3f159ed0ee614e56678ceb44dfc9f01399d457f2) Thanks [@stevethedev](https://github.com/stevethedev)! - In the Display filters, the tooltip on a count shown as – now says what it means: none of the tickets searched have that value, and the sites haven't given a count for it.
+
 ## 0.8.0
 
 ### Minor Changes
