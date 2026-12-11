@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { ValueCount } from "../../data/valueCounts";
 import type { GraphNode, Priority, StatusCategory } from "../../graph/types";
-import { byPriority, byStatus, countNote, shownCount } from "../FilterPanel";
+import { byPriority, byStatus, countNote, countTitle, valueCount } from "../FilterPanel";
 
 const node = (key: string, priority?: Priority): GraphNode => ({
   uid: `a:${key}`,
@@ -101,35 +102,125 @@ describe("values the sites list", () => {
   });
 });
 
-describe("countNote", () => {
-  it("says the counts are still coming while they are", () => {
-    expect(countNote(undefined, ["a"], false)).toBe("Counting on the sites…");
+describe("valueCount", () => {
+  it("shows the sites' count for the whole query where every site gave one", () => {
+    expect(valueCount({ Done: { n: 12, exact: true } }, "Done", 3)).toEqual({ n: 12, atLeast: false });
+    expect(valueCount({ Done: { n: 0, exact: true } }, "Done", null)).toEqual({ n: 0, atLeast: false });
   });
 
-  it("says the whole query was counted only when every value has the sites' count", () => {
-    expect(countNote({ a: 3, b: 0 }, ["a", "b"], false)).toBe("Counted on the sites, for the whole query");
-    expect(countNote({ a: 3, b: 0 }, ["a", "b"], true)).toBe("Estimated on the sites, for the whole query");
+  it("marks a lower bound where some site couldn't count the value", () => {
+    expect(valueCount({ Done: { n: 7, exact: false } }, "Done", 3)).toEqual({ n: 7, atLeast: true });
+    expect(valueCount({ Done: { n: 0, exact: false } }, "Done", 3)).toEqual({ n: 3, atLeast: true });
   });
 
-  it("says which counts fell back to the tickets searched", () => {
-    // b failed, and c is past the values counted.
-    expect(countNote({ a: 3, b: null }, ["a", "b", "c"], false)).toBe(
-      "Counted on the sites, for the whole query, where they could; the rest from the tickets searched",
-    );
-    // GitHub's assignees: a site can't count any of them.
-    expect(countNote({ a: null, b: null }, ["a", "b"], false)).toBe("Counted from the tickets searched: the sites couldn't count these");
+  it("marks the tickets searched's count as a lower bound for a value the sites didn't count", () => {
+    expect(valueCount({ Other: { n: 4, exact: true } }, "Done", 3)).toEqual({ n: 3, atLeast: true });
+    expect(valueCount({}, "constructor", 2)).toEqual({ n: 2, atLeast: true });
+    expect(valueCount({}, "__proto__", 2)).toEqual({ n: 2, atLeast: true });
+  });
+
+  it("shows the tickets searched's count plainly until the sites have counted", () => {
+    expect(valueCount(undefined, "Done", 3)).toEqual({ n: 3, atLeast: false });
+  });
+
+  it("is none where no ticket counted has the value", () => {
+    expect(valueCount(undefined, "Done", null)).toBeNull();
+    expect(valueCount({ Done: { n: 0, exact: false } }, "Done", null)).toBeNull();
   });
 });
 
-describe("shownCount", () => {
-  it("shows the sites' count where they gave one, else the tickets searched's", () => {
-    expect(shownCount({ a: 4, b: null }, "a", 1)).toBe(4);
-    expect(shownCount({ a: 4, b: null }, "b", 1)).toBe(1);
-    expect(shownCount(undefined, "a", 1)).toBe(1);
+describe("countNote", () => {
+  const exact = (n: number): ValueCount => ({ n, exact: true });
+  const partial = (n: number): ValueCount => ({ n, exact: false });
+
+  it("says the counts are still coming while they are", () => {
+    expect(countNote(undefined, [["a", 1]], false)).toBe("Counting on the sites…");
   });
 
-  it("takes only a value's own count, so __proto__ past the counted values keeps its searched count", () => {
-    expect(shownCount({ a: 4 }, "__proto__", 2)).toBe(2);
-    expect(shownCount({ a: 4 }, "constructor", null)).toBeNull();
+  it("says the whole query was counted when every value has every site's count", () => {
+    expect(
+      countNote(
+        { a: exact(3), b: exact(0) },
+        [
+          ["a", 1],
+          ["b", null],
+        ],
+        false,
+      ),
+    ).toBe("Counted on the sites, for the whole query");
+    expect(countNote({ a: exact(3) }, [["a", 1]], true)).toBe("Estimated on the sites, for the whole query");
+  });
+
+  it("says the counts marked + are lower bounds when some are", () => {
+    // b: a site couldn't count it; c: past the values counted.
+    expect(
+      countNote(
+        { a: exact(3), b: partial(2) },
+        [
+          ["a", 1],
+          ["b", 1],
+          ["c", 1],
+        ],
+        false,
+      ),
+    ).toBe("Counted on the sites, for the whole query; those marked + are at least that many");
+  });
+
+  it("says a + count on estimates is only about at least that many", () => {
+    expect(
+      countNote(
+        { a: exact(3), b: partial(2) },
+        [
+          ["a", 1],
+          ["b", 1],
+        ],
+        true,
+      ),
+    ).toBe("Estimated on the sites, for the whole query; those marked + are about at least that many");
+    expect(countNote({ a: partial(2) }, [["a", 1]], true)).toBe(
+      "The sites couldn't count these on the whole query: each is about at least that many",
+    );
+  });
+
+  it("doesn't say the whole query was counted while a value marked – wasn't", () => {
+    // Other: a site couldn't count it, and no ticket searched has it.
+    expect(countNote({ Other: partial(0) }, [["Other", null]], false)).toBe(
+      "The sites couldn't count these on the whole query; those marked – weren't counted",
+    );
+    // b: the same; c: past the values counted, so its tickets searched stand in.
+    expect(
+      countNote(
+        { a: exact(3), b: partial(0) },
+        [
+          ["a", 1],
+          ["b", null],
+          ["c", 1],
+        ],
+        false,
+      ),
+    ).toBe("Counted on the sites, for the whole query; those marked + are at least that many, and those marked – weren't counted");
+  });
+
+  it("doesn't say the whole query was counted when no value was", () => {
+    // GitHub's assignees: a site can't count any of them.
+    expect(
+      countNote(
+        { a: partial(0), b: partial(0) },
+        [
+          ["a", 2],
+          ["b", 1],
+        ],
+        false,
+      ),
+    ).toBe("The sites couldn't count these on the whole query: each is at least that many");
+  });
+});
+
+describe("countTitle", () => {
+  it("explains a + count, and that on estimates it is only about that many", () => {
+    expect(countTitle({ n: 3, atLeast: true }, false)).toMatch(/^At least this many/);
+    expect(countTitle({ n: 3, atLeast: true }, true)).toMatch(/^About at least this many: .*estimate/);
+    expect(countTitle({ n: 3, atLeast: false }, true)).toBeUndefined();
+    expect(countTitle(null, false)).toBe("None of the tickets counted");
   });
 });

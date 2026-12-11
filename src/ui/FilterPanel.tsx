@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactElement } from "react";
 import type { ServerFilterValues } from "../data/filterValues";
-import type { CountField, ValueCounts } from "../data/valueCounts";
+import { FIELD_VALUE, type CountField, type ValueCounts } from "../data/valueCounts";
 import type { ValueCounter } from "../state/useValueCounts";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import {
@@ -30,6 +30,47 @@ const LINK_ROWS: { key: keyof LinkFilters; label: string; sample: string }[] = [
 const CATEGORY_LABEL: Record<StatusCategory, string> = { todo: "To Do", inprogress: "In Progress", done: "Done", unknown: "Unknown" };
 const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "unknown"];
 
+/**
+ * What a value's count shows: the sites' count for the whole query where every site gave one; else
+ * a lower bound from the tickets searched, marked `atLeast` once the sites have counted (those
+ * tickets are part of the query, so it may have more). Null when no ticket counted has it.
+ */
+export type ShownCount = Readonly<{ n: number; atLeast: boolean }> | null;
+
+export function valueCount(siteCounts: ValueCounts | undefined, value: string, searched: number | null): ShownCount {
+  const site = Object.hasOwn(siteCounts ?? {}, value) ? siteCounts?.[value] : undefined;
+  if (site?.exact) return { n: site.n, atLeast: false };
+  // The sites counted the rest but not this one (or not on every site): at least this many.
+  const n = Math.max(site?.n ?? 0, searched ?? 0);
+  return n === 0 && searched === null ? null : { n, atLeast: siteCounts !== undefined };
+}
+
+/** What a menu's counts are: the sites' for the whole query, where they gave one; else at least that many. */
+export function countNote(counts: ValueCounts | undefined, listed: readonly Option[], estimated: boolean): string {
+  if (!counts) return "Counting on the sites…";
+  const shown = listed.map(([v, n]) => valueCount(counts, v, n));
+  const plus = shown.filter((c) => c?.atLeast).length;
+  // Once the sites have counted, – is a value they couldn't (an exact 0 shows as 0).
+  const dash = shown.filter((c) => c === null).length;
+  const wholeQuery = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
+  if (plus + dash === 0) return wholeQuery;
+  // An estimate in a + count's sum can be over, so it's no sure lower bound.
+  const atLeast = estimated ? "about at least that many" : "at least that many";
+  if (dash === 0 && plus === listed.length) return `The sites couldn't count these on the whole query: each is ${atLeast}`;
+  const marks = [...(plus ? [`those marked + are ${atLeast}`] : []), ...(dash ? ["those marked – weren't counted"] : [])].join(", and ");
+  return `${plus + dash === listed.length ? "The sites couldn't count these on the whole query" : wholeQuery}; ${marks}`;
+}
+
+const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
+export const countTitle = (c: ShownCount, estimated: boolean): string | undefined =>
+  c === null
+    ? "None of the tickets counted"
+    : !c.atLeast
+      ? undefined
+      : estimated
+        ? "About at least this many: a site couldn't count it, so its tickets searched stand in, and the other sites' counts are their estimates"
+        : "At least this many: a site couldn't count it, so its tickets searched stand in, and the whole query may have more";
+
 /** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
 type Option = [value: string, count: number | null];
 
@@ -49,21 +90,6 @@ function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): 
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
 
-/** The sites' count of a value where they gave one (its own entry only); else what the tickets searched have. */
-export const shownCount = (counts: ValueCounts | undefined, value: string, searched: number | null): number | null =>
-  (counts && Object.hasOwn(counts, value) ? counts[value] : undefined) ?? searched;
-
-/** What a menu's counts are: the sites' for the whole query, where they gave one; else the tickets searched. */
-export function countNote(counts: ValueCounts | undefined, values: readonly string[], estimated: boolean): string {
-  if (!counts) return "Counting on the sites…";
-  const counted = values.filter((v) => typeof counts[v] === "number").length;
-  const wholeQuery = `${estimated ? "Estimated" : "Counted"} on the sites, for the whole query`;
-  if (counted === values.length) return wholeQuery;
-  return counted === 0
-    ? "Counted from the tickets searched: the sites couldn't count these"
-    : `${wholeQuery}, where they could; the rest from the tickets searched`;
-}
-
 /**
  * Priority options in the sites' own order, most severe first (by a name's highest rank on any
  * site), then any whose order didn't load by how common they are, then issues with no priority.
@@ -78,7 +104,7 @@ export function byPriority(issues: readonly GraphNode[], more: ServerFilterValue
   // Tiers: ranked by the sites, unranked, then no priority. `tally` already put each tier in count order.
   const tier = (name: string): number => (name === NO_PRIORITY ? 2 : ranks.has(name) ? 0 : 1);
   return withValues(
-    tally(issues, (n) => n.priority?.name ?? NO_PRIORITY),
+    tally(issues, FIELD_VALUE.priority),
     more.map((p) => p.name),
   ).sort(([a], [b]) => tier(a) - tier(b) || (ranks.get(a) ?? 0) - (ranks.get(b) ?? 0));
 }
@@ -96,7 +122,7 @@ export function byStatus(issues: readonly GraphNode[], more: ServerFilterValues[
   for (const s of more) place(s.name, s.category);
   // `tally` already put them in count order; a stable sort keeps it within each category.
   return withValues(
-    tally(issues, (n) => n.statusName),
+    tally(issues, FIELD_VALUE.status),
     more.map((s) => s.name),
   ).sort(([a], [b]) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
 }
@@ -159,15 +185,11 @@ function FilterMenu({
         <legend className="sr-only">{label} to show</legend>
         {counting && opened && (
           <p className="muted small filter-menu-note" role="status">
-            {countNote(
-              counting.counts,
-              listed.map(([v]) => v),
-              counting.estimated,
-            )}
+            {countNote(counting.counts, listed, counting.estimated)}
           </p>
         )}
         {listed.map(([value, searchedCount]) => {
-          const count = shownCount(counting?.counts, value, searchedCount);
+          const count = valueCount(counting?.counts, value, searchedCount);
           return (
             <label key={value} className="check">
               <input
@@ -178,18 +200,22 @@ function FilterMenu({
                 }}
               />
               <span className="filter-menu-value">{display(value)}</span>
-              {count === null ? (
-                <span className="muted small" title="None of the tickets counted">
-                  –
-                </span>
-              ) : (
-                <span className="muted small">{count}</span>
-              )}
+              <span className="muted small" title={countTitle(count, counting?.estimated ?? false)}>
+                {countText(count)}
+              </span>
             </label>
           );
         })}
       </fieldset>
     </details>
+  );
+}
+
+function CategoryCount({ count, estimated }: { count: ShownCount; estimated: boolean }): ReactElement {
+  return (
+    <span className="status-toggle-count" title={countTitle(count, estimated)}>
+      {countText(count)}
+    </span>
   );
 }
 
@@ -285,7 +311,7 @@ export function FilterPanel({
   const setIssues = (patch: Partial<IssueFilters>): void => {
     onFilters({ ...filters, issues: { ...f, ...patch } });
   };
-  const byCategory = new Map(tally(issues, (n) => n.statusCategory));
+  const byCategory = new Map(tally(issues, FIELD_VALUE.category));
   // Only categories something is in (or that are already hidden, so they can be shown again).
   const serverCategories = new Set(serverValues?.categories);
   const categories = CATEGORIES.filter((c) => byCategory.has(c) || serverCategories.has(c) || f.hiddenCategories.includes(c));
@@ -320,7 +346,11 @@ export function FilterPanel({
       {serverValues && (
         <p className="hint">
           Counted from the {issues.length} tickets searched{valueCounter ? ", until a menu's values are counted on the sites" : ""}. Values
-          marked – are on the sites, but none of those tickets have them.
+          marked – are on the sites, but none of those tickets have them
+          {valueCounter
+            ? `; a count marked + is ${valueCounter.estimated ? "about " : ""}at least that many, as a site couldn't count it and its tickets searched stand in`
+            : ""}
+          .
         </p>
       )}
       <div className="status-toggles" role="group" aria-label="Statuses to show">
@@ -335,7 +365,10 @@ export function FilterPanel({
             }}
           >
             {CATEGORY_LABEL[c]}{" "}
-            <span className="status-toggle-count">{categoryCounts?.[c] ?? byCategory.get(c) ?? (serverCategories.has(c) ? "–" : 0)}</span>
+            <CategoryCount
+              count={valueCount(categoryCounts, c, byCategory.get(c) ?? (serverCategories.has(c) ? null : 0))}
+              estimated={valueCounter?.estimated ?? false}
+            />
           </button>
         ))}
       </div>
@@ -351,10 +384,7 @@ export function FilterPanel({
       <FilterMenu
         label="Type"
         counting={counting("type")}
-        options={withValues(
-          tally(issues, (n) => n.issueType),
-          serverValues?.types ?? [],
-        )}
+        options={withValues(tally(issues, FIELD_VALUE.type), serverValues?.types ?? [])}
         hidden={f.hiddenTypes}
         onHidden={(hiddenTypes) => {
           setIssues({ hiddenTypes });
@@ -363,7 +393,7 @@ export function FilterPanel({
       <FilterMenu
         label="Assignee"
         counting={counting("assignee")}
-        options={tally(issues, (n) => n.assigneeName ?? UNASSIGNED)}
+        options={tally(issues, FIELD_VALUE.assignee)}
         hidden={f.hiddenAssignees}
         onHidden={(hiddenAssignees) => {
           setIssues({ hiddenAssignees });

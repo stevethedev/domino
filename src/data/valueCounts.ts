@@ -1,6 +1,6 @@
 import pLimit, { type LimitFunction } from "p-limit";
 import { siteKindOf, type SiteConfig } from "../config/types";
-import type { StatusCategory } from "../graph/types";
+import type { GraphNode, StatusCategory } from "../graph/types";
 import { NO_PRIORITY, UNASSIGNED } from "../graph/visible";
 import { combineGitHubQuery } from "./github/query";
 import type { JiraSource } from "./JiraSource";
@@ -11,8 +11,21 @@ import type { AssigneeAccounts } from "./narrowQuery";
 /** A filter whose values can be counted on the sites. */
 export type CountField = "category" | "status" | "type" | "assignee" | "priority";
 
-/** Each value's count on the whole query: null where some site couldn't count it. */
-export type ValueCounts = Readonly<Record<string, number | null>>;
+/** The value each filter puts a ticket under. */
+export const FIELD_VALUE: Readonly<Record<CountField, (n: GraphNode) => string>> = {
+  category: (n) => n.statusCategory,
+  status: (n) => n.statusName,
+  type: (n) => n.issueType,
+  assignee: (n) => n.assigneeName ?? UNASSIGNED,
+  priority: (n) => n.priority?.name ?? NO_PRIORITY,
+};
+
+/**
+ * A value's count on the whole query: `exact` when every site counted it; else at least `n`, with
+ * the tickets searched standing in for the sites that couldn't.
+ */
+export type ValueCount = Readonly<{ n: number; exact: boolean }>;
+export type ValueCounts = Readonly<Record<string, ValueCount>>;
 
 /** The most values counted for one filter, so a menu of hundreds doesn't send hundreds of searches. */
 export const MAX_COUNTED_VALUES = 40;
@@ -73,8 +86,9 @@ function gitHubClause(field: CountField, value: string): Clause {
       return add === undefined ? null : { add };
     }
     case "type":
-      // Issues can carry the organization's own issue types, so only pull requests are exact.
-      return value === "Pull request" ? { add: "is:pr" } : null;
+      // Issues can carry the organization's own issue types, under any name ("Pull request" too,
+      // which `is:pr` would leave out), so no type is exact.
+      return null;
     case "priority":
       return value === NO_PRIORITY ? { add: "" } : "none";
     case "assignee":
@@ -107,7 +121,8 @@ function namesClashingInCase(values: readonly string[]): Set<string> {
 
 /**
  * How many tickets of the whole query each value covers, summed over the sites' searches (the
- * first MAX_COUNTED_VALUES values). A value some site can't count, or fails to, is null.
+ * first MAX_COUNTED_VALUES values). Where a site can't count a value, or fails to, its `searched`
+ * tickets stand in (a lower bound, as they're part of its query) and the count isn't exact.
  */
 export async function countValues(
   source: JiraSource,
@@ -116,6 +131,7 @@ export async function countValues(
   field: CountField,
   values: readonly string[],
   accounts: Readonly<Record<string, AssigneeAccounts>> = {},
+  searched: readonly GraphNode[] = [],
   run: CountRunner = countLimit(),
 ): Promise<ValueCounts> {
   const counted = values.slice(0, MAX_COUNTED_VALUES);
@@ -136,10 +152,22 @@ export async function countValues(
     }),
   );
   const results = await Promise.all(tasks.map((task) => run(task)));
+  const siteIds = [...new Set(searches.map((s) => s.siteId))];
   return Object.fromEntries(
-    counted.map((value, v) => {
-      const perSite = results.slice(v * searches.length, (v + 1) * searches.length);
-      return [value, perSite.reduce<number | null>((sum, n) => (sum === null || n === null ? null : sum + n), 0)];
+    counted.map((value, v): [string, ValueCount] => {
+      const perSearch = results.slice(v * searches.length, (v + 1) * searches.length);
+      return [
+        value,
+        siteIds
+          .map((siteId): ValueCount => {
+            const ns = perSearch.filter((_, i) => searches[i]?.siteId === siteId);
+            const sum = ns.reduce<number>((a, n) => a + (n ?? 0), 0);
+            if (ns.every((n) => n !== null)) return { n: sum, exact: true };
+            const seen = searched.filter((x) => x.siteId === siteId && FIELD_VALUE[field](x) === value).length;
+            return { n: Math.max(sum, seen), exact: false };
+          })
+          .reduce((a, b) => ({ n: a.n + b.n, exact: a.exact && b.exact }), { n: 0, exact: true }),
+      ];
     }),
   );
 }

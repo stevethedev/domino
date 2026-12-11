@@ -162,8 +162,8 @@ describe("MultiSiteLoader", () => {
 
   describe("a site whose search stops short of its total, as GitHub's does at 1,000", () => {
     // Partner answers with 5 of its 11 tickets, saying it matched `total` in all.
-    const shortOf = (total: number): JiraSource => {
-      const inner = new FixtureSource(mockSites, mockLinkTypes);
+    const shortOf = (total: number, failSites: ReadonlySet<string> = new Set()): JiraSource => {
+      const inner = new FixtureSource(mockSites, mockLinkTypes, failSites);
       return Object.assign(Object.create(inner) as FixtureSource, {
         fetchByJql: async (s: string, j: string, m?: number) => {
           const res = await inner.fetchByJql(s, j, m);
@@ -212,6 +212,11 @@ describe("MultiSiteLoader", () => {
       // With the searches, so the filters can count the whole query's values on the sites.
       if (res.kind !== "overCap") return;
       expect(res.searches?.map((s) => s.siteId)).toEqual(["acme", "partner"]);
+    });
+
+    it("says another site went uncounted when the links go over, so its searches aren't taken for the whole query", async () => {
+      const res = await new MultiSiteLoader(shortOf(6, new Set(["acme"])), { maxNodes: 6 }).load({ mode: "jql", jql: "" }, selected, sites);
+      expect(res).toMatchObject({ kind: "overCap", counted: "nodes", short: true, uncounted: true });
     });
   });
 

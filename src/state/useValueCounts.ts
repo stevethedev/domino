@@ -3,6 +3,7 @@ import type { SiteConfig } from "../config/types";
 import type { JiraSource } from "../data/JiraSource";
 import type { SiteSearch } from "../data/MultiSiteLoader";
 import type { AssigneeAccounts } from "../data/narrowQuery";
+import type { GraphNode } from "../graph/types";
 import { countLimit, countsAreEstimates, countValues, type CountField, type ValueCounts } from "../data/valueCounts";
 
 export type ValueCounter = Readonly<{
@@ -23,10 +24,16 @@ export function valuesToCount(counted: ReadonlySet<string> | undefined, values: 
   return [...new Set([...(counted ?? []), ...values])];
 }
 
-/** A count again over `prev`: where it failed for a value counted before, the earlier count stays. */
+/**
+ * A count again over `prev`: where it fell back to the tickets searched (the sites failed it) for a
+ * value the sites counted before, the sites' earlier count stays.
+ */
 export function keepCounted(prev: ValueCounts | undefined, next: ValueCounts): ValueCounts {
   return Object.fromEntries(
-    Object.entries(next).map(([value, n]) => [value, n ?? (prev && Object.hasOwn(prev, value) ? prev[value] : null) ?? null]),
+    Object.entries(next).map(([value, count]) => {
+      const before = prev && Object.hasOwn(prev, value) ? prev[value] : undefined;
+      return [value, !count.exact && before?.exact ? before : count];
+    }),
   );
 }
 
@@ -40,6 +47,8 @@ export function useValueCounts(
   searches: readonly SiteSearch[] | undefined,
   sites: readonly SiteConfig[],
   accounts: Readonly<Record<string, AssigneeAccounts>>,
+  /** The tickets searched: they stand in where a site can't count a value. */
+  searched: readonly GraphNode[],
 ): ValueCounter | undefined {
   const [counts, setCounts] = useState<{ for: typeof searches; byField: Partial<Record<CountField, ValueCounts>> }>({
     for: searches,
@@ -48,9 +57,9 @@ export function useValueCounts(
   // Per field, the values last asked to count: a later ask with new ones (the sites' own list
   // arriving after the menu opened) counts again, and only the latest ask's counts are kept.
   const asked = useRef<{ for: typeof searches; fields: Map<CountField, ReadonlySet<string>> }>({ for: searches, fields: new Map() });
-  const latest = useRef({ source, sites, accounts });
+  const latest = useRef({ source, sites, accounts, searched });
   useEffect(() => {
-    latest.current = { source, sites, accounts };
+    latest.current = { source, sites, accounts, searched };
   });
   // The search counts are for now: a count still queued or coming in for any other is dropped.
   const current = useRef(searches);
@@ -74,11 +83,11 @@ export function useValueCounts(
       if (!toCount) return;
       const ask = new Set(toCount);
       asked.current.fields.set(field, ask);
-      const { source: src, sites: s, accounts: a } = latest.current;
+      const { source: src, sites: s, accounts: a, searched: seen } = latest.current;
       // A count for another search, or for an ask superseded by one with more values, is skipped.
       const run = (count: () => Promise<number | null>): Promise<number | null> =>
         limit(() => (current.current === searches && asked.current.fields.get(field) === ask ? count() : Promise.resolve(null)));
-      void countValues(src, searches, s, field, toCount, a, run).then((result) => {
+      void countValues(src, searches, s, field, toCount, a, seen, run).then((result) => {
         if (current.current !== searches) return; // the search changed, or the counter went away
         if (asked.current.fields.get(field) !== ask) return; // asked again with more values since
         setCounts((cur) => {

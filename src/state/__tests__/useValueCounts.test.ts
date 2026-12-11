@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ValueCount } from "../../data/valueCounts";
 import { keepCounted, valuesToCount } from "../useValueCounts";
 
 describe("valuesToCount", () => {
@@ -17,12 +18,19 @@ describe("valuesToCount", () => {
 });
 
 describe("keepCounted", () => {
-  it("keeps a value's earlier count where counting again failed", () => {
-    expect(keepCounted({ Ada: 3, Bo: null }, { Ada: null, Bo: null, Cy: 2 })).toEqual({ Ada: 3, Bo: null, Cy: 2 });
+  const exact = (n: number): ValueCount => ({ n, exact: true });
+  const searched = (n: number): ValueCount => ({ n, exact: false });
+
+  it("keeps the sites' earlier count where counting again fell back to the tickets searched", () => {
+    expect(keepCounted({ Ada: exact(3), Bo: searched(1) }, { Ada: searched(1), Bo: searched(1), Cy: exact(2) })).toEqual({
+      Ada: exact(3),
+      Bo: searched(1),
+      Cy: exact(2),
+    });
   });
 
-  it("takes the new count where there is one, and everything new on a first count", () => {
-    expect(keepCounted({ Ada: 3 }, { Ada: 4 })).toEqual({ Ada: 4 });
-    expect(keepCounted(undefined, { Ada: null })).toEqual({ Ada: null });
+  it("takes the new count where the sites gave one, and everything on a first count", () => {
+    expect(keepCounted({ Ada: exact(3) }, { Ada: exact(4) })).toEqual({ Ada: exact(4) });
+    expect(keepCounted(undefined, { Ada: searched(1) })).toEqual({ Ada: searched(1) });
   });
 });
