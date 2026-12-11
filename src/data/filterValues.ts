@@ -167,11 +167,12 @@ export async function fetchFilterValues(
   searches: readonly SiteSearch[] = [],
 ): Promise<ServerFilterValues> {
   const asks = [...projectsToAsk(nodes, sites, searches)].flatMap(([siteId, projects]) => projects.map((p) => [siteId, p] as const));
-  const answers = await Promise.all(
-    asks.map(([siteId, project]) => source.fetchProjectStatuses(siteId, project).catch((): RawProjectIssueType[] => [])),
-  );
-  const users = await Promise.all(
-    asks.flatMap(([siteId, project]) => (project ? [source.fetchAssignableUsers(siteId, project).catch((): RawUser[] => [])] : [])),
-  );
+  // Both at once: neither needs the other, and the counts wait on all of them.
+  const [answers, users] = await Promise.all([
+    Promise.all(asks.map(([siteId, project]) => source.fetchProjectStatuses(siteId, project).catch((): RawProjectIssueType[] => []))),
+    Promise.all(
+      asks.flatMap(([siteId, project]) => (project ? [source.fetchAssignableUsers(siteId, project).catch((): RawUser[] => [])] : [])),
+    ),
+  ]);
   return mergeFilterValues(answers, data, users);
 }
