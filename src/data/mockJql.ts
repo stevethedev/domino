@@ -3,8 +3,10 @@
 //   statusCategory (by name, key or id), issueLinkType, each with = / != / in / not in / is [not] EMPTY
 //   Accepted but ignored (fixtures have no such data): updated, created, sprint, reporter, and
 //   assignee = currentUser()
-//   Clauses are joined by AND, and within parentheses by OR. ORDER BY is ignored.
+//   Clauses are joined by AND, and within parentheses by OR. ORDER BY is ignored. Values are bare,
+//   or quoted in " or ' (a backslash escaping the next character).
 import type { RawIssue } from "./jiraTypes";
+import { splitOrderBy } from "./jqlPresets";
 
 type Field = "project" | "key" | "parent" | "status" | "issuetype" | "priority" | "assignee" | "statuscategory" | "issuelinktype";
 type MockClause =
@@ -27,102 +29,84 @@ const EVALUATED: ReadonlySet<string> = new Set<Field>([
 const isEvaluated = (f: string): f is Field => EVALUATED.has(f);
 const IGNORED = new Set(["updated", "created", "sprint", "reporter"]);
 
-/** Splits on OR at paren depth 0 (outside quoted strings, where a backslash escapes the next character); one part when there's none. */
-function splitTopLevelOr(s: string): string[] {
-  const parts: string[] = [];
+/**
+ * Each index of `s` outside quoted text, with the paren depth there (before a paren at it counts).
+ * Text is quoted in `"` or `'`, where a backslash escapes the next character and the other quote is
+ * just a character, as in Jira.
+ */
+function* unquoted(s: string): Generator<readonly [index: number, depth: number]> {
   let depth = 0;
-  let quote = false;
-  let start = 0;
+  // The quote that opened the string we're in, if any.
+  let quote: string | null = null;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    // A backslash in a string escapes the next character, which can't end it.
-    if (quote && c === "\\") i++;
-    else if (c === '"') quote = !quote;
-    else if (!quote && c === "(") depth++;
-    else if (!quote && c === ")") depth--;
-    else if (!quote && depth === 0 && s.slice(i, i + 4).toLowerCase() === " or ") {
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else {
+      yield [i, depth];
+      if (c === "(") depth++;
+      else if (c === ")") depth--;
+    }
+  }
+}
+
+/** `s` split on `word` (" or ", " and ", any case) at paren depth 0, outside quoted text. */
+function splitTopLevel(s: string, word: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (const [i, depth] of unquoted(s)) {
+    if (depth === 0 && i >= start && s.slice(i, i + word.length).toLowerCase() === word) {
       parts.push(s.slice(start, i));
-      start = i + 4;
-      i += 3;
+      start = i + word.length;
     }
   }
   parts.push(s.slice(start));
   return parts.map((p) => p.trim());
 }
 
+/** Splits on OR at paren depth 0, outside quoted text; one part when there's none. */
+const splitTopLevelOr = (s: string): string[] => splitTopLevel(s, " or ");
+
 /** The JQL on one line, without the parentheses around all of it. */
 function unwrapped(input: string): string {
   let s = input.replace(/\s+/g, " ").trim();
-  while (s.startsWith("(") && closingParen(s, 0) === s.length - 1) s = s.slice(1, -1).trim();
+  while (isGroup(s)) s = s.slice(1, -1).trim();
   return s;
 }
 
 /**
- * Splits on AND at paren depth 0 (outside quoted strings, where a backslash escapes the next character);
- * unwraps fully parenthesized groups without an OR of their own.
+ * Splits on AND at paren depth 0, outside quoted text; unwraps fully parenthesized groups without an
+ * OR of their own.
  */
 export function splitTopLevelAnd(input: string): string[] {
-  const s = unwrapped(input);
-  const parts: string[] = [];
-  let depth = 0;
-  let quote = false;
-  let start = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    // A backslash in a string escapes the next character, which can't end it.
-    if (quote && c === "\\") i++;
-    else if (c === '"') quote = !quote;
-    else if (!quote && c === "(") depth++;
-    else if (!quote && c === ")") depth--;
-    else if (!quote && depth === 0 && s.slice(i, i + 5).toLowerCase() === " and ") {
-      parts.push(s.slice(start, i));
-      start = i + 5;
-      i += 4;
-    }
-  }
-  parts.push(s.slice(start));
-  return parts.flatMap((p) => {
-    const t = p.trim();
-    const group = t.startsWith("(") && closingParen(t, 0) === t.length - 1;
-    return group && splitTopLevelOr(unwrapped(t)).length === 1 ? splitTopLevelAnd(t) : [t];
-  });
+  return splitTopLevel(unwrapped(input), " and ").flatMap((t) =>
+    isGroup(t) && splitTopLevelOr(unwrapped(t)).length === 1 ? splitTopLevelAnd(t) : [t],
+  );
 }
 
-function closingParen(s: string, open: number): number {
-  let depth = 0;
-  let quote = false;
-  for (let i = open; i < s.length; i++) {
-    // A backslash in a string escapes the next character, which can't end it.
-    if (quote && s[i] === "\\") i++;
-    else if (s[i] === '"') quote = !quote;
-    else if (!quote && s[i] === "(") depth++;
-    else if (!quote && s[i] === ")" && --depth === 0) return i;
-  }
-  return -1;
+/** Whether `s` is one parenthesized group: the "(" it starts with closes at its end. */
+function isGroup(s: string): boolean {
+  if (!s.startsWith("(")) return false;
+  for (const [i, depth] of unquoted(s)) if (s[i] === ")" && depth === 1) return i === s.length - 1;
+  return false;
 }
 
-/** A JQL value list split on its commas outside quoted strings (a backslash escapes the next character). */
+/** A JQL value list split on its commas outside quoted text. */
 function splitValues(list: string): string[] {
   const values: string[] = [];
-  let current = "";
-  let quote = false;
-  let escaped = false;
-  for (const c of list) {
-    if (escaped) escaped = false;
-    else if (c === "\\") escaped = true;
-    else if (c === '"') quote = !quote;
-    else if (c === "," && !quote) {
-      values.push(current);
-      current = "";
-      continue;
+  let start = 0;
+  for (const [i] of unquoted(list))
+    if (list[i] === ",") {
+      values.push(list.slice(start, i));
+      start = i + 1;
     }
-    current += c;
-  }
-  return [...values, current];
+  return [...values, list.slice(start)];
 }
 
 export function parseMockJql(jql: string): MockClause[] {
-  const body = jql.replace(/\s+order\s+by\s+[\s\S]*$/i, "").trim();
+  const [body] = splitOrderBy(jql);
   return body ? parseAnd(body) : [];
 }
 
@@ -157,7 +141,13 @@ function parseClause(raw: string): MockClause {
     field,
     negate: op === "!=" || op === "not in",
     values: splitValues(list)
-      .map((v) => v.trim().replace(/^"|"$/g, "").replace(/\\(.)/g, "$1").toLowerCase())
+      .map((v) =>
+        v
+          .trim()
+          .replace(/^(["'])([\s\S]*)\1$/, "$2")
+          .replace(/\\(.)/g, "$1")
+          .toLowerCase(),
+      )
       .filter(Boolean),
   };
 }
