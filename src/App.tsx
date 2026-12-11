@@ -3,6 +3,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
+import { hiddenAssigneeAccounts } from "./data/assigneeLookup";
 import { assigneeAccountsOf } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
@@ -330,6 +331,11 @@ function Shell(): ReactElement {
     ? narrowingOf(overCap, overviewIssues, filters.issues, limitsOf(domino.config ?? {}).maxTickets)
     : ({ kind: "none" } as const);
   const queryScope = domino.scope.mode === "jql" ? domino.scope : null;
+  const narrowingLookup = useRef(0);
+  // A new query, saved view, site selection or filter makes a pending lookup's scope stale.
+  useEffect(() => {
+    narrowingLookup.current++;
+  }, [domino.scope, domino.selected, filters.issues]);
   // Both buttons go away as the load starts: keep focus in reach on the Display section's toggle,
   // which stays while the filters' own buttons (made from the tickets shown) can go with the tickets.
   const focusDisplayToggle = (): void => {
@@ -337,16 +343,23 @@ function Shell(): ReactElement {
   };
   const loadNarrowed = (): void => {
     if (!queryScope) return;
-    // The account ids behind the hidden assignees, from every ticket seen, so Jira can leave them out too.
-    const accounts = assigneeAccountsOf(
-      [...(overviewIssues ?? []), ...loadedIssues],
-      filters.issues.hiddenAssignees,
-      domino.config?.sites ?? [],
-      queryScope.narrowAccounts,
+    const sites = domino.config?.sites ?? [];
+    const narrow = filters.issues;
+    // The account ids behind the hidden assignees, from every ticket seen and looked up on each Jira
+    // site, so the sites can leave their tickets out too.
+    const tickets = [...(overviewIssues ?? []), ...loadedIssues];
+    const seen = assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites);
+    const lookup = ++narrowingLookup.current;
+    const clicked = document.activeElement;
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts, tickets).then(
+      (accounts) => {
+        if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
+        const { narrowAccounts: _old, ...base } = queryScope;
+        domino.applyScope({ ...base, narrow, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
+        // Unless the lookup gave the user time to move on: their focus stays where they put it.
+        if (document.activeElement === clicked) focusDisplayToggle();
+      },
     );
-    const { narrowAccounts: _old, ...base } = queryScope;
-    domino.applyScope({ ...base, narrow: filters.issues, ...(Object.keys(accounts).length ? { narrowAccounts: accounts } : {}) });
-    focusDisplayToggle();
   };
   const loadedNarrowed = queryScope?.narrow && hasIssueFilters(queryScope.narrow) ? queryScope : null;
   const loadUnnarrowed = (): void => {

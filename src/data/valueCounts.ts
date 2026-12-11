@@ -3,7 +3,8 @@ import { siteKindOf, type SiteConfig } from "../config/types";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import { NO_PRIORITY, UNASSIGNED } from "../graph/visible";
 import { combineGitHubQuery } from "./github/query";
-import { USER_SEARCH_MAX, type JiraSource } from "./JiraSource";
+import { lookUpAssignees } from "./assigneeLookup";
+import type { JiraSource } from "./JiraSource";
 import { combineJql } from "./jqlPresets";
 import type { SiteSearch } from "./MultiSiteLoader";
 import type { AssigneeAccounts } from "./narrowQuery";
@@ -115,73 +116,6 @@ const own = <V>(record: Readonly<Record<string, V>>, key: string): V | undefined
 export function countsAreEstimates(searches: readonly SiteSearch[], sites: readonly SiteConfig[]): boolean {
   const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
   return searches.some((s) => kindOf.get(s.siteId) !== "github");
-}
-
-/** The most user lookups one count of the Assignee filter makes. */
-export const MAX_LOOKUPS = 100;
-
-/** A lookup's account ids per site and name, with the names it couldn't settle on each site. */
-export type AssigneeLookup = Readonly<{
-  accounts: Record<string, AssigneeAccounts>;
-  /** Per site, names whose lookup failed, was cut short or wasn't made: their ids there may be incomplete. */
-  unsettled: Readonly<Record<string, readonly string[]>>;
-}>;
-
-/**
- * Each Jira site's account ids for these assignee names: the users the site lists under each name,
- * with those `seen` (on its tickets, or listed as assignable). A name nobody on the site has gets
- * none, so its count there is 0. A name the site can't settle (the lookup failed, filled a page so
- * another account with it may be past it, or wasn't made) keeps what was found and seen, and is
- * listed as unsettled. Names with no ids yet on a site are looked up first, MAX_LOOKUPS in all.
- * Jira lists active users only, so like the ids seen, this takes a name to be the people found.
- */
-export async function lookUpAssignees(
-  source: JiraSource,
-  sites: readonly SiteConfig[],
-  siteIds: readonly string[],
-  names: readonly string[],
-  seen: Readonly<Record<string, AssigneeAccounts>> = {},
-  run: CountRunner = countLimit(),
-): Promise<AssigneeLookup> {
-  const jira = new Set(sites.filter((s) => siteKindOf(s) === "jira").map((s) => s.id));
-  const isSeen = ([siteId, name]: readonly [string, string]): boolean => Object.hasOwn(own(seen, siteId) ?? {}, name);
-  const all = [...new Set(siteIds)]
-    .filter((id) => jira.has(id))
-    .flatMap((siteId) => names.filter((n) => n !== UNASSIGNED && n.trim()).map((name) => [siteId, name] as const));
-  const asks = [...all.filter((a) => !isSeen(a)), ...all.filter(isSeen)].slice(0, MAX_LOOKUPS);
-  const found = await Promise.all(
-    asks.map(([siteId, name]) =>
-      run(async (): Promise<Readonly<{ ids: readonly string[]; settled: boolean }>> => {
-        try {
-          const users = await source.findUsers(siteId, name);
-          const ids = users.flatMap((u) => (u.displayName === name && typeof u.accountId === "string" ? [u.accountId] : []));
-          return { ids, settled: users.length < USER_SEARCH_MAX };
-        } catch {
-          return { ids: [], settled: false };
-        }
-      }),
-    ),
-  );
-  // Maps, as site ids and names are anyone's to choose (`constructor`, `__proto__`).
-  const accounts = new Map(Object.entries(seen).map(([siteId, byName]) => [siteId, new Map(Object.entries(byName))]));
-  const unsettled = new Map<string, string[]>();
-  const unsettle = (siteId: string, name: string): void => {
-    unsettled.set(siteId, [...(unsettled.get(siteId) ?? []), name]);
-  };
-  for (const [siteId, name] of all.filter((a) => !asks.includes(a))) unsettle(siteId, name);
-  asks.forEach(([siteId, name], i) => {
-    // A lookup the runner skipped (the search is gone) settles nothing.
-    const { ids, settled } = found[i] ?? { ids: [], settled: false };
-    if (!settled) unsettle(siteId, name);
-    // Nothing found and nothing settled: leave the name as seen (or absent, so it can't be counted).
-    if (!settled && ids.length === 0) return;
-    const bySite = accounts.get(siteId) ?? new Map<string, readonly string[]>();
-    accounts.set(siteId, bySite.set(name, [...new Set([...(bySite.get(name) ?? []), ...ids])].sort()));
-  });
-  return {
-    accounts: Object.fromEntries([...accounts].map(([siteId, byName]) => [siteId, Object.fromEntries(byName)])),
-    unsettled: Object.fromEntries(unsettled),
-  };
 }
 
 /** Searches each site's search may spend counting the values past the first MAX_COUNTED_VALUES. */
