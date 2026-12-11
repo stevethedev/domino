@@ -228,6 +228,6 @@ describe("countTitle", () => {
     expect(countTitle({ n: 3, atLeast: true }, false)).toMatch(/^At least this many/);
     expect(countTitle({ n: 3, atLeast: true }, true)).toMatch(/^About at least this many: .*estimate/);
     expect(countTitle({ n: 3, atLeast: false }, true)).toBeUndefined();
-    expect(countTitle(null, false)).toBe("None of the tickets counted");
+    expect(countTitle(null, false)).toBe("Not counted: no ticket searched has it, and the sites haven't given a count");
   });
 });

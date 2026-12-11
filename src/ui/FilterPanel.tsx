@@ -33,7 +33,8 @@ const CATEGORIES: readonly StatusCategory[] = ["todo", "inprogress", "done", "un
 /**
  * What a value's count shows: the sites' count for the whole query where every site gave one; else
  * a lower bound from the tickets searched, marked `atLeast` once the sites have counted (those
- * tickets are part of the query, so it may have more). Null when no ticket counted has it.
+ * tickets are part of the query, so it may have more). Null when no ticket searched has it and the
+ * sites gave no count.
  */
 export type ShownCount = Readonly<{ n: number; atLeast: boolean }> | null;
 
@@ -70,14 +71,14 @@ export function countNote(counts: ValueCounts | undefined, listed: readonly Opti
 const countText = (c: ShownCount): string => (c === null ? "–" : c.atLeast ? `${c.n}+` : String(c.n));
 export const countTitle = (c: ShownCount, estimated: boolean): string | undefined =>
   c === null
-    ? "None of the tickets counted"
+    ? "Not counted: no ticket searched has it, and the sites haven't given a count"
     : !c.atLeast
       ? undefined
       : estimated
         ? "About at least this many: a site couldn't count it, so its tickets searched stand in, and the other sites' counts are their estimates"
         : "At least this many: a site couldn't count it, so its tickets searched stand in, and the whole query may have more";
 
-/** A menu value and how many tickets have it: null when the sites have it but none of the tickets counted do. */
+/** A menu value and how many tickets searched have it: null when the sites list it but none of those tickets has it. */
 type Option = [value: string, count: number | null];
 
 /** Counting a menu's values on the whole query: asked for each time the menu opens. */
