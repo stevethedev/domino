@@ -354,7 +354,7 @@ function Shell(): ReactElement {
     const lookup = ++narrowingLookup.current;
     setLookingUpHidden(true);
     const clicked = document.activeElement;
-    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts)
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts, tickets)
       // A lookup that fails settles nothing: the ids seen, and those saved, still go.
       .catch(() => assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites, queryScope.narrowAccounts))
       .then((accounts) => {
