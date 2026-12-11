@@ -314,9 +314,11 @@ function Shell(): ReactElement {
         : {},
     [cutShort, domino.config],
   );
+  // No site counting when a site's search failed: its tickets aren't among the searches,
+  // so their sums would miss them while saying they're for the whole query.
   const valueCounter = useValueCounts(
     jiraSource,
-    cutShort && overCap?.searches,
+    cutShort && !overCap?.uncounted ? overCap?.searches : undefined,
     domino.config?.sites ?? NO_SITES,
     countAccounts,
     cutShort?.nodes ?? NO_NODES,
