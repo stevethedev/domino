@@ -719,7 +719,8 @@ mod tests {
     async fn find_users_asks_again_once_a_grant_is_old_as_jira_can_revoke_it() {
         let f = fixture().await;
         let site = acme(&f);
-        let backend = f.backend.with_grant_ttl(Duration::from_millis(50));
+        // Every grant already old: no waiting on a clock. That a fresh one holds, the test above shows.
+        let backend = f.backend.with_grant_ttl(Duration::ZERO);
         Mock::given(method("GET"))
             .and(path("/rest/api/3/user/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
@@ -739,9 +740,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(permission(false)))
             .mount(&f.server)
             .await;
-        assert!(backend.find_users(&site, "Bo").await.unwrap().is_empty(), "a fresh grant still holds");
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        let err = backend.find_users(&site, "Cy").await.unwrap_err();
+        let err = backend.find_users(&site, "Bo").await.unwrap_err();
         assert!(err.contains("Browse users and groups"), "{err}");
     }
 
