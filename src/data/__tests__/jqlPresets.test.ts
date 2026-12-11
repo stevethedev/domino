@@ -58,6 +58,31 @@ describe("mock JQL", () => {
     ]);
   });
 
+  it("reads single-quoted values as Jira does, either quote holding the other", () => {
+    expect(parseMockJql("status = 'Done'")).toEqual([{ field: "status", negate: false, values: ["done"] }]);
+    expect(parseMockJql("status = 'it\\'s' AND priority = High")).toEqual([
+      { field: "status", negate: false, values: ["it's"] },
+      { field: "priority", negate: false, values: ["high"] },
+    ]);
+    // An OR, AND, comma or parenthesis inside a single-quoted value is just text.
+    expect(parseMockJql("status in ('Ready, waiting', 'a) b', \"c 'd\") AND priority = 'x or y'")).toEqual([
+      { field: "status", negate: false, values: ["ready, waiting", "a) b", "c 'd"] },
+      { field: "priority", negate: false, values: ["x or y"] },
+    ]);
+    expect(splitTopLevelAnd("(status = 'a and b') AND priority = 'say \"hi\" and go'")).toEqual([
+      "status = 'a and b'",
+      "priority = 'say \"hi\" and go'",
+    ]);
+  });
+
+  it("ignores ORDER BY only outside quoted values", () => {
+    expect(parseMockJql('status = "Ready order by rank" ORDER BY created')).toEqual([
+      { field: "status", negate: false, values: ["ready order by rank"] },
+    ]);
+    expect(parseMockJql("status = 'x order by y'")).toEqual([{ field: "status", negate: false, values: ["x order by y"] }]);
+    expect(parseMockJql("ORDER BY created")).toEqual([]);
+  });
+
   it("matches issueLinkType by direction", () => {
     const acme = mockSites.acme.issues;
     const blocks = parseMockJql("issueLinkType = blocks");

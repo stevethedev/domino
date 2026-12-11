@@ -1,5 +1,5 @@
 //! Phase 1 backend: serves the shared fixtures in fixtures/mock/ and evaluates
-//! a tiny JQL subset (kept in sync with src/data/FixtureSource.ts).
+//! a tiny JQL subset (kept in sync with src/data/mockJql.ts).
 
 use super::{and_filter, is_issue_key, strip_order_by, JiraBackend, JiraResult};
 use crate::config::SiteConfig;
@@ -95,63 +95,61 @@ enum Clause {
     Ignored,
 }
 
-/// Byte index of the ")" matching the "(" at `open`, skipping quoted text (where a backslash escapes the next character).
-fn closing_paren(s: &str, open: usize) -> Option<usize> {
-    let (mut depth, mut quote, mut escaped) = (0_i32, false, false);
-    for (i, b) in s.bytes().enumerate().skip(open) {
+/// Each byte of `s` outside quoted text, with its index and the paren depth there (before a paren at
+/// it counts). Text is quoted in `"` or `'`, where a backslash escapes the next character and the
+/// other quote is just a character, as in Jira. Quotes, parens and separators are ASCII, so no byte
+/// of a multi-byte character is taken for one.
+fn unquoted(s: &str) -> impl Iterator<Item = (usize, u8, i32)> + '_ {
+    let (mut depth, mut quote, mut escaped) = (0_i32, None::<u8>, false);
+    s.bytes().enumerate().filter_map(move |(i, b)| {
         if escaped {
             escaped = false;
-            continue;
+            return None;
         }
-        match b {
-            b'\\' if quote => escaped = true,
-            b'"' => quote = !quote,
-            b'(' if !quote => depth += 1,
-            b')' if !quote => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
+        match quote {
+            Some(_) if b == b'\\' => escaped = true,
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None => {
+                let at = depth;
+                match b {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
                 }
+                return Some((i, b, at));
             }
-            _ => {}
         }
-    }
-    None
+        None
+    })
+}
+
+/// Whether `s` is one parenthesized group: the "(" it starts with closes at its end.
+fn is_group(s: &str) -> bool {
+    s.starts_with('(') && unquoted(s).find(|&(_, b, depth)| b == b')' && depth == 1).is_some_and(|(i, ..)| i == s.len() - 1)
 }
 
 /// `s` without parentheses that wrap all of it, however many layers.
 fn unwrap_parens(mut s: &str) -> &str {
-    while let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-        if closing_paren(s, 0) != Some(s.len() - 1) {
-            break; // "(a) and (b)": the first ")" closes early, so the outer pair isn't one group
-        }
-        s = inner.trim();
+    // "(a) and (b)" isn't one group: its first ")" closes early.
+    while is_group(s) {
+        s = s.get(1..s.len() - 1).unwrap_or_default().trim();
     }
     s
 }
 
-/// Splits on `word` (" and " / " or ", any case) at paren depth 0, outside quotes (where a backslash
-/// escapes the next character).
+/// Splits on `word` (" and " / " or ", any case) at paren depth 0, outside quoted text.
 fn split_top_level(s: &str, word: &[u8]) -> Vec<String> {
     let bytes = s.as_bytes();
-    let (mut depth, mut quote, mut start, mut i) = (0_i32, false, 0_usize, 0_usize);
+    let mut start = 0_usize;
     let mut parts = Vec::new();
     // Split points sit on ASCII spaces, so every `get` below lands on a char boundary.
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'\\' if quote => i += 1, // an escaped character, which can't end the string
-            b'"' => quote = !quote,
-            b'(' if !quote => depth += 1,
-            b')' if !quote => depth -= 1,
-            b' ' if !quote && depth == 0 && bytes.get(i..i + word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word)) => {
-                parts.push(s.get(start..i).unwrap_or_default().trim().to_owned());
-                start = i + word.len();
-                i += word.len();
-                continue;
-            }
-            _ => {}
+    for (i, _, depth) in unquoted(s) {
+        if depth == 0 && i >= start && bytes.get(i..i + word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word)) {
+            parts.push(s.get(start..i).unwrap_or_default().trim().to_owned());
+            start = i + word.len();
         }
-        i += 1;
     }
     parts.push(s.get(start..).unwrap_or_default().trim().to_owned());
     parts
@@ -164,8 +162,7 @@ fn split_top_level_and(input: &str) -> Vec<String> {
         .into_iter()
         .flat_map(|p| {
             let t = p.trim();
-            let group = t.starts_with('(') && closing_paren(t, 0) == Some(t.len() - 1);
-            if group && split_top_level(unwrap_parens(t), b" or ").len() == 1 {
+            if is_group(t) && split_top_level(unwrap_parens(t), b" or ").len() == 1 {
                 split_top_level_and(t)
             } else {
                 vec![t.to_owned()]
@@ -249,32 +246,22 @@ fn parse_clause(raw: &str) -> JiraResult<Clause> {
     Ok(Clause::Match { field, negate, values })
 }
 
-/// A JQL value list split on its commas outside quoted strings (a backslash escapes the next character).
+/// A JQL value list split on its commas outside quoted text.
 fn split_values(list: &str) -> Vec<&str> {
-    let (mut quote, mut escaped, mut start) = (false, false, 0_usize);
+    let mut start = 0_usize;
     let mut values = Vec::new();
-    for (i, c) in list.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => escaped = true,
-            '"' => quote = !quote,
-            ',' if !quote => {
-                values.push(list.get(start..i).unwrap_or_default());
-                start = i + 1;
-            }
-            _ => {}
-        }
+    // Commas are ASCII, so each split lands on a char boundary.
+    for (i, ..) in unquoted(list).filter(|&(_, b, _)| b == b',') {
+        values.push(list.get(start..i).unwrap_or_default());
+        start = i + 1;
     }
     values.push(list.get(start..).unwrap_or_default());
     values
 }
 
-/// A JQL value without its quotes and backslash escapes (`"In \"Review\""` is `In "Review"`).
+/// A JQL value without its quotes (either kind) and backslash escapes (`"In \"Review\""` is `In "Review"`).
 fn unquote(v: &str) -> String {
-    let inner = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
+    let inner = ['"', '\''].into_iter().find_map(|q| v.strip_prefix(q).and_then(|v| v.strip_suffix(q))).unwrap_or(v);
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
@@ -508,6 +495,26 @@ mod tests {
         assert_eq!(
             parse_jql(r#"status = "a \" or b""#).unwrap(),
             vec![Clause::Match { field: Field::Status, negate: false, values: vec![r#"a " or b"#.into()] }]
+        );
+    }
+
+    #[test]
+    fn reads_single_quoted_values_either_quote_holding_the_other() {
+        let status = |v: &str| Clause::Match { field: Field::Status, negate: false, values: vec![v.into()] };
+        let high = Clause::Match { field: Field::Priority, negate: false, values: vec!["high".into()] };
+        assert_eq!(parse_jql("status = 'Done'").unwrap(), vec![status("done")]);
+        assert_eq!(parse_jql(r"status = 'it\'s' AND priority = High").unwrap(), vec![status("it's"), high]);
+        // An OR, AND, comma or parenthesis inside a single-quoted value is just text.
+        assert_eq!(
+            parse_jql(r#"status in ('Ready, waiting', 'a) b', "c 'd") AND priority = 'x or y'"#).unwrap(),
+            vec![
+                Clause::Match { field: Field::Status, negate: false, values: vec!["ready, waiting".into(), "a) b".into(), "c 'd".into()] },
+                Clause::Match { field: Field::Priority, negate: false, values: vec!["x or y".into()] },
+            ]
+        );
+        assert_eq!(
+            split_top_level_and(r#"(status = 'a and b') AND priority = 'say "hi" and go'"#),
+            vec!["status = 'a and b'", r#"priority = 'say "hi" and go'"#]
         );
     }
 

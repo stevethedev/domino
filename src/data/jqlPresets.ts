@@ -23,7 +23,7 @@ const ORDER_BY = /^order\s+by\s/i;
  * The JQL split at its ORDER BY, found outside quoted text (in `"` or `'`, where a backslash escapes
  * the next character and the other quote is just a character).
  */
-function splitOrderBy(jql: string): [where: string, orderBy: string] {
+export function splitOrderBy(jql: string): [where: string, orderBy: string] {
   const t = jql.trim();
   // The quote that opened the string we're in, if any.
   let quote: string | null = null;
