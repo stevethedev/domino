@@ -131,6 +131,34 @@ describe("fetchFilterValues", () => {
   });
 });
 
+describe("fetchFilterValues, in flight", () => {
+  it("asks for the assignable users without waiting on the statuses", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    let release = (): void => {};
+    const statusesHeld = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const asked: string[] = [];
+    const source = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchProjectStatuses: async (s: string, p: string) => {
+        await statusesHeld;
+        return inner.fetchProjectStatuses(s, p);
+      },
+      fetchAssignableUsers: (s: string, p: string) => {
+        asked.push(`${s}/${p}`);
+        return inner.fetchAssignableUsers(s, p);
+      },
+    });
+    const data = [{ siteId: "acme", issues: mockSites.acme.issues.slice(0, 1), remoteLinks: {}, linkTypes: [] }];
+    const nodes = buildGraph({ sites, data }).nodes.filter((n) => !n.ghost);
+    const values = fetchFilterValues(source, nodes, data, sites);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked.length).toBeGreaterThan(0);
+    release();
+    expect((await values).assignees.length).toBeGreaterThan(0);
+  });
+});
+
 describe("projectsNamedIn", () => {
   it("reads project = KEY and project in (...), quoted or not, any case", () => {
     expect(projectsNamedIn('project = "CORE" AND Project IN (web, "PAY_2") OR project=ops')).toEqual(["CORE", "WEB", "PAY_2", "OPS"]);
