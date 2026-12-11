@@ -203,9 +203,10 @@ function namesClashingInCase(values: readonly string[]): Set<string> {
 
 /**
  * Each candidate's count on one search, a group at a time: a group counting none puts every value
- * in it at 0; one counting some is split in half and counted again, down to single values, within
- * MAX_GROUP_SEARCHES (values left over are null). Jira counts a group with OR; GitHub search can't
- * OR qualifiers, so there each value is its own group.
+ * in it at 0; one counting some, or failing (Jira rejects a search naming a status it doesn't have,
+ * so one such value fails the rest with it), is split in half and counted again, down to single
+ * values, within MAX_GROUP_SEARCHES (values left over are null). Jira counts a group with OR; GitHub
+ * search can't OR qualifiers, so there each value is its own group.
  */
 export async function countInGroups(
   count: (add: string) => Promise<number | null>,
@@ -228,7 +229,7 @@ export async function countInGroups(
     queue = [];
     round.forEach((g, i) => {
       const n = ns[i] ?? null;
-      if (n === null || n === 0 || g.length === 1) for (const c of g) out.set(c.value, n);
+      if (n === 0 || g.length === 1) for (const c of g) out.set(c.value, n);
       else queue.push(g.slice(0, Math.ceil(g.length / 2)), g.slice(Math.ceil(g.length / 2)));
     });
   }
