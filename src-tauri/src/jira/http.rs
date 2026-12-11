@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `customfield_10014` is the legacy "Epic Link" field, a fallback for epics on older company-managed projects.
 pub(crate) const FIELDS: &[&str] = &[
@@ -51,9 +51,12 @@ pub(crate) struct HttpBackend {
     config: Arc<ConfigHandle>,
     /// Base for retry backoff; shortened in tests.
     backoff: Duration,
-    /// Per site, a hash of the credential Jira said may browse users: an empty user search with it
-    /// needs no second ask. Only a yes is kept, so a refused account keeps getting told why.
-    browses_users: Mutex<HashMap<String, u64>>,
+    /// Per site, a hash of the credential Jira said may browse users, and when: an empty user search
+    /// with it needs no second ask for `grant_ttl`, as Jira can revoke the permission under the same
+    /// token. Only a yes is kept, so a refused account keeps getting told why.
+    browses_users: Mutex<HashMap<String, (u64, Instant)>>,
+    /// How long a "may browse users" answer holds: long enough for one count's lookups.
+    grant_ttl: Duration,
 }
 
 struct Target {
@@ -73,12 +76,26 @@ pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
 
 impl HttpBackend {
     pub(crate) fn new(http: reqwest::Client, secrets: Arc<dyn SecretStore>, oauth: Arc<OAuth>, config: Arc<ConfigHandle>) -> Self {
-        Self { http, secrets, oauth, config, backoff: Duration::from_secs(1), browses_users: Mutex::default() }
+        Self {
+            http,
+            secrets,
+            oauth,
+            config,
+            backoff: Duration::from_secs(1),
+            browses_users: Mutex::default(),
+            grant_ttl: Duration::from_secs(60),
+        }
     }
 
     #[cfg(test)]
     const fn with_backoff(mut self, d: Duration) -> Self {
         self.backoff = d;
+        self
+    }
+
+    #[cfg(test)]
+    const fn with_grant_ttl(mut self, d: Duration) -> Self {
+        self.grant_ttl = d;
         self
     }
 
@@ -101,25 +118,27 @@ impl HttpBackend {
         }
     }
 
-    /// Whether the site's account may browse users, asked once per credential (a new token asks again).
+    /// Whether the site's account may browse users, asked once per credential and `grant_ttl` (a new
+    /// token asks again).
     async fn check_browses_users(&self, site: &SiteConfig) -> JiraResult<()> {
         let target = self.target(site).await?;
         let mut hasher = DefaultHasher::new();
         (&target.base, &target.auth).hash(&mut hasher);
         let credential = hasher.finish();
-        if self.browses_users().get(&site.id) == Some(&credential) {
+        let fresh = |&(granted, at): &(u64, Instant)| granted == credential && at.elapsed() < self.grant_ttl;
+        if self.browses_users().get(&site.id).is_some_and(fresh) {
             return Ok(());
         }
         let perms = self.send(site, Method::GET, "/rest/api/3/mypermissions?permissions=USER_PICKER", None).await?;
         if perms.pointer("/permissions/USER_PICKER/havePermission").and_then(Value::as_bool) != Some(true) {
             return Err(format!("{} can't list users: the account needs Jira's \"Browse users and groups\" permission", site.label));
         }
-        self.browses_users().insert(site.id.clone(), credential);
+        self.browses_users().insert(site.id.clone(), (credential, Instant::now()));
         Ok(())
     }
 
     /// Only a cache: a panic while it was held leaves nothing to undo.
-    fn browses_users(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+    fn browses_users(&self) -> MutexGuard<'_, HashMap<String, (u64, Instant)>> {
         self.browses_users.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -694,6 +713,36 @@ mod tests {
         f.backend.secrets.set("DOMINO_ACME_TOKEN", "tok-456").unwrap();
         assert!(f.backend.find_users(&acme(&f), "Ada").await.unwrap().is_empty());
         f.server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn find_users_asks_again_once_a_grant_is_old_as_jira_can_revoke_it() {
+        let f = fixture().await;
+        let site = acme(&f);
+        let backend = f.backend.with_grant_ttl(Duration::from_millis(50));
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/user/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&f.server)
+            .await;
+        let permission = |have: bool| json!({ "permissions": { "USER_PICKER": { "havePermission": have } } });
+        let granted = Mock::given(method("GET"))
+            .and(path("/rest/api/3/mypermissions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(permission(true)))
+            .mount_as_scoped(&f.server)
+            .await;
+        assert!(backend.find_users(&site, "Ada").await.unwrap().is_empty());
+        drop(granted);
+        // Revoked, with the same token.
+        Mock::given(method("GET"))
+            .and(path("/rest/api/3/mypermissions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(permission(false)))
+            .mount(&f.server)
+            .await;
+        assert!(backend.find_users(&site, "Bo").await.unwrap().is_empty(), "a fresh grant still holds");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let err = backend.find_users(&site, "Cy").await.unwrap_err();
+        assert!(err.contains("Browse users and groups"), "{err}");
     }
 
     #[tokio::test]
