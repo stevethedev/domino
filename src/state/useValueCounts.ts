@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SiteConfig } from "../config/types";
 import type { JiraSource } from "../data/JiraSource";
 import type { SiteSearch } from "../data/MultiSiteLoader";
@@ -57,13 +57,15 @@ export function useValueCounts(
   // Per field, the values last asked to count: a later ask with new ones (the sites' own list
   // arriving after the menu opened) counts again, and only the latest ask's counts are kept.
   const asked = useRef<{ for: typeof searches; fields: Map<CountField, ReadonlySet<string>> }>({ for: searches, fields: new Map() });
+  // Layout effects, which run before any passive one: a menu's effect can ask for counts in the
+  // same commit that brings new accounts (or a new search), and must see them.
   const latest = useRef({ source, sites, accounts, searched });
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { source, sites, accounts, searched };
   });
   // The search counts are for now: a count still queued or coming in for any other is dropped.
   const current = useRef(searches);
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current = searches;
     return (): void => {
       current.current = undefined;

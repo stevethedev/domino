@@ -4,6 +4,7 @@ import type { GraphNode, StatusCategory } from "../graph/types";
 import type { JiraSource } from "./JiraSource";
 import type { RawProjectIssueType, RawSiteData, RawUser } from "./jiraTypes";
 import type { SiteSearch } from "./MultiSiteLoader";
+import type { AssigneeAccounts } from "./narrowQuery";
 
 /**
  * The values a query's tickets could have, from the sites rather than from the tickets searched:
@@ -19,6 +20,8 @@ export type ServerFilterValues = Readonly<{
   priorities: readonly Readonly<{ name: string; rank: number }>[];
   /** The Jira users who can be assigned tickets in those projects. */
   assignees: readonly string[];
+  /** Their account ids on each site, by name. */
+  assigneeAccounts: Readonly<Record<string, AssigneeAccounts>>;
 }>;
 
 /** The most projects asked about on one site, so a query across a whole site stays a handful of requests. */
@@ -115,6 +118,20 @@ export function projectsToAsk(
   );
 }
 
+/** Each site's account ids by display name, from its users. */
+function accountsOf(users: readonly Readonly<{ siteId: string; users: readonly RawUser[] }>[]): Record<string, AssigneeAccounts> {
+  const out = new Map<string, Map<string, Set<string>>>();
+  for (const { siteId, users: list } of users)
+    for (const u of list) {
+      if (typeof u.displayName !== "string" || !u.displayName || typeof u.accountId !== "string") continue;
+      const bySite = out.get(siteId) ?? new Map<string, Set<string>>();
+      out.set(siteId, bySite.set(u.displayName, (bySite.get(u.displayName) ?? new Set()).add(u.accountId)));
+    }
+  return Object.fromEntries(
+    [...out].map(([siteId, byName]) => [siteId, Object.fromEntries([...byName].map(([n, ids]) => [n, [...ids].sort()]))]),
+  );
+}
+
 /** The name of a priority as it arrived (unvalidated JSON), or "" for one without. */
 const priorityName = (p: unknown): string => (p && typeof p === "object" && "name" in p && typeof p.name === "string" ? p.name.trim() : "");
 
@@ -122,7 +139,7 @@ const priorityName = (p: unknown): string => (p && typeof p === "object" && "nam
 export function mergeFilterValues(
   answers: readonly RawProjectIssueType[][],
   data: readonly RawSiteData[],
-  users: readonly RawUser[][] = [],
+  users: readonly Readonly<{ siteId: string; users: readonly RawUser[] }>[] = [],
 ): ServerFilterValues {
   const types = new Set<string>();
   const statuses = new Map<string, StatusCategory>();
@@ -147,9 +164,10 @@ export function mergeFilterValues(
     categories: [...categories],
     types: [...types],
     priorities: [...ranks].map(([name, rank]) => ({ name, rank })),
-    assignees: [...new Set(users.flat().flatMap((u) => (typeof u.displayName === "string" && u.displayName ? [u.displayName] : [])))].sort(
-      (a, b) => a.localeCompare(b),
-    ),
+    assignees: [
+      ...new Set(users.flatMap((u) => u.users).flatMap((u) => (typeof u.displayName === "string" && u.displayName ? [u.displayName] : []))),
+    ].sort((a, b) => a.localeCompare(b)),
+    assigneeAccounts: accountsOf(users),
   };
 }
 
@@ -171,7 +189,16 @@ export async function fetchFilterValues(
   const [answers, users] = await Promise.all([
     Promise.all(asks.map(([siteId, project]) => source.fetchProjectStatuses(siteId, project).catch((): RawProjectIssueType[] => []))),
     Promise.all(
-      asks.flatMap(([siteId, project]) => (project ? [source.fetchAssignableUsers(siteId, project).catch((): RawUser[] => [])] : [])),
+      asks.flatMap(([siteId, project]) =>
+        project
+          ? [
+              source
+                .fetchAssignableUsers(siteId, project)
+                .catch((): RawUser[] => [])
+                .then((list) => ({ siteId, users: list })),
+            ]
+          : [],
+      ),
     ),
   ]);
   return mergeFilterValues(answers, data, users);

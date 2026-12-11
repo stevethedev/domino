@@ -302,19 +302,18 @@ function Shell(): ReactElement {
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
-  // The assignees' Jira account ids seen on the searched tickets: the count looks each name up on
-  // its site too, as these may miss another account with the same name (and the site's lookup, an
-  // inactive one these have).
+  // Each assignee's Jira account ids (on the tickets searched, or listed as assignable), so the sites can count tickets by assignee too.
   const countAccounts = useMemo(
     () =>
       cutShort
         ? assigneeAccountsOf(
             cutShort.nodes,
-            [...new Set(cutShort.nodes.flatMap((n) => n.assigneeName ?? []))],
+            [...new Set([...cutShort.nodes.flatMap((n) => n.assigneeName ?? []), ...(serverValues?.assignees ?? [])])],
             domino.config?.sites ?? NO_SITES,
+            serverValues?.assigneeAccounts,
           )
         : {},
-    [cutShort, domino.config],
+    [cutShort, domino.config, serverValues],
   );
   // Counting waits for the values the sites list: a menu counts once per search, so values that
   // came in later would go uncounted. And nothing counts on the sites when a site's search failed:
