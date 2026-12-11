@@ -102,6 +102,18 @@ export class FixtureSource implements JiraSource {
     });
   }
 
+  /** Everyone assigned one of the project's fixture tickets, in any status (as the Rust mock does). */
+  fetchAssignableUsers(siteId: string, project: string): Promise<RawUser[]> {
+    return settle(() => {
+      const found = new Map<string, RawUser>();
+      for (const i of this.site(siteId).issues) {
+        const u = i.fields.assignee;
+        if (i.key.startsWith(`${project}-`) && u?.accountId && !found.has(u.accountId)) found.set(u.accountId, u);
+      }
+      return [...found.values()].slice(0, USER_SEARCH_MAX);
+    });
+  }
+
   /** The fixtures' assignees, reporters and signed-in user whose name or email contains `query`, any case (as the Rust mock does). */
   findUsers(siteId: string, query: string): Promise<RawUser[]> {
     return settle(() => {

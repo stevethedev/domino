@@ -296,7 +296,9 @@ function Shell(): ReactElement {
   // A search cut short counted only its first tickets: the sites list the values the rest may have.
   const cutShort = useMemo(
     () =>
-      overCap && isCutShort(overCap) && overCap.overview && overviewIssues ? { nodes: overviewIssues, data: overCap.overview } : undefined,
+      overCap && isCutShort(overCap) && overCap.overview && overviewIssues
+        ? { nodes: overviewIssues, data: overCap.overview, searches: overCap.searches }
+        : undefined,
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
@@ -314,11 +316,13 @@ function Shell(): ReactElement {
         : {},
     [cutShort, domino.config],
   );
-  // No site counting when a site's search failed: its tickets aren't among the searches,
-  // so their sums would miss them while saying they're for the whole query.
+  // Counting waits for the values the sites list: a menu counts once per search, so values that
+  // came in later would go uncounted. And nothing counts on the sites when a site's search failed:
+  // its tickets aren't among the searches, so their sums would miss them while saying they're for
+  // the whole query.
   const valueCounter = useValueCounts(
     jiraSource,
-    cutShort && !overCap?.uncounted ? overCap?.searches : undefined,
+    serverValues && cutShort && !overCap?.uncounted ? overCap?.searches : undefined,
     domino.config?.sites ?? NO_SITES,
     countAccounts,
     cutShort?.nodes ?? NO_NODES,

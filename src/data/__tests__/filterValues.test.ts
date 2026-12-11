@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildGraph } from "../../graph/buildGraph";
 import type { GraphNode } from "../../graph/types";
 import { FixtureSource } from "../FixtureSource";
-import { fetchFilterValues, MAX_PROJECTS_PER_SITE, mergeFilterValues, projectsToAsk } from "../filterValues";
+import { fetchFilterValues, MAX_PROJECTS_PER_SITE, mergeFilterValues, projectsNamedIn, projectsToAsk } from "../filterValues";
 import type { RawSiteData, RawStatusDef } from "../jiraTypes";
 import { mockConfig, mockLinkTypes, mockSites } from "../mockData";
 
@@ -18,6 +18,15 @@ describe("projectsToAsk", () => {
         ["gh", [""]],
       ]),
     );
+  });
+
+  it("then asks a Jira site about the projects its search names", () => {
+    const searches = [
+      { siteId: "acme", query: "(project in (CORE, web)) AND statusCategory != Done" },
+      { siteId: "gh", query: "org:acme project = NOPE" },
+    ];
+    expect(projectsToAsk([node("acme", "CORE-1")], sites, searches).get("acme")).toEqual(["CORE", "WEB"]);
+    expect(projectsToAsk([], sites, searches).has("gh")).toBe(false);
   });
 
   it("asks about a bounded number of projects per site", () => {
@@ -47,6 +56,13 @@ describe("mergeFilterValues", () => {
         },
         { siteId: "b", issues: [], remoteLinks: {}, linkTypes: [], priorities: [{ id: "9", name: "Low" }] },
       ],
+      [
+        [
+          { accountId: "z", displayName: "Zoe" },
+          { accountId: "a", displayName: "Ann" },
+        ],
+        [{ accountId: "z2", displayName: "Zoe" }, { displayName: "" }],
+      ],
     );
     expect(values).toEqual({
       statuses: [
@@ -59,6 +75,7 @@ describe("mergeFilterValues", () => {
         { name: "High", rank: 0 },
         { name: "Low", rank: 0 },
       ],
+      assignees: ["Ann", "Zoe"],
     });
   });
 });
@@ -96,6 +113,67 @@ describe("fetchFilterValues", () => {
     const searchedStatuses = new Set(nodes.map((n) => n.statusName));
     expect(values.statuses.some((s) => !searchedStatuses.has(s.name))).toBe(true);
     expect(values.types.length).toBeGreaterThan(0);
-    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({ statuses: [], categories: [], types: [], priorities: [] });
+    const searchedAssignees = new Set(nodes.map((n) => n.assigneeName));
+    expect(values.assignees.some((a) => !searchedAssignees.has(a))).toBe(true);
+    expect(await fetchFilterValues(failing, nodes, data, sites)).toEqual({
+      statuses: [],
+      categories: [],
+      types: [],
+      priorities: [],
+      assignees: [],
+    });
+  });
+});
+
+describe("fetchFilterValues, in flight", () => {
+  it("asks for the assignable users without waiting on the statuses", async () => {
+    const inner = new FixtureSource(mockSites, mockLinkTypes);
+    let release = (): void => {};
+    const statusesHeld = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const asked: string[] = [];
+    const source = Object.assign(Object.create(inner) as FixtureSource, {
+      fetchProjectStatuses: async (s: string, p: string) => {
+        await statusesHeld;
+        return inner.fetchProjectStatuses(s, p);
+      },
+      fetchAssignableUsers: (s: string, p: string) => {
+        asked.push(`${s}/${p}`);
+        return inner.fetchAssignableUsers(s, p);
+      },
+    });
+    const data = [{ siteId: "acme", issues: mockSites.acme.issues.slice(0, 1), remoteLinks: {}, linkTypes: [] }];
+    const nodes = buildGraph({ sites, data }).nodes.filter((n) => !n.ghost);
+    const values = fetchFilterValues(source, nodes, data, sites);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked.length).toBeGreaterThan(0);
+    release();
+    expect((await values).assignees.length).toBeGreaterThan(0);
+  });
+});
+
+describe("projectsNamedIn", () => {
+  it("reads project = KEY and project in (...), quoted or not, any case", () => {
+    expect(projectsNamedIn('project = "CORE" AND Project IN (web, "PAY_2") OR project=ops')).toEqual(["CORE", "WEB", "PAY_2", "OPS"]);
+  });
+
+  it("reads single-quoted keys too, as JQL allows", () => {
+    expect(projectsNamedIn("project = 'WEB' AND project in ('CORE', 'PAY')")).toEqual(["WEB", "CORE", "PAY"]);
+  });
+
+  it("reads a list past a parenthesis or comma inside a quoted name", () => {
+    expect(projectsNamedIn('project in ("Operations (EU)", WEB)')).toEqual(["WEB"]);
+    expect(projectsNamedIn("project in ('Ops, EU', CORE, \"a) b\")")).toEqual(["CORE"]);
+  });
+
+  it("skips what isn't a key, and other fields that end in project", () => {
+    expect(projectsNamedIn('project in ("My Project", 12) AND parentProject = CORE AND project not in (X)')).toEqual([]);
+  });
+
+  it("skips a project clause inside a quoted value, in either quotes, escapes included", () => {
+    expect(projectsNamedIn('summary ~ "project = CORE" AND project = WEB')).toEqual(["WEB"]);
+    expect(projectsNamedIn("text ~ 'a \\' project in (OPS)' AND project in ('PAY')")).toEqual(["PAY"]);
+    expect(projectsNamedIn('summary ~ "say \\"project = OPS\\"" AND project = "CORE"')).toEqual(["CORE"]);
   });
 });

@@ -95,6 +95,7 @@ pub fn try_run() -> tauri::Result<()> {
             commands::fetch_statuses,
             commands::fetch_project_statuses,
             commands::find_users,
+            commands::fetch_assignable_users,
             commands::fetch_priorities,
             commands::cache_get,
             commands::cache_put,

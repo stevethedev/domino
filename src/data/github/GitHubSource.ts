@@ -193,6 +193,10 @@ export class GitHubSource implements JiraSource {
     return Promise.resolve([]);
   }
 
+  fetchAssignableUsers(): Promise<RawUser[]> {
+    return Promise.resolve([]);
+  }
+
   async fetchMyself(siteId: string): Promise<RawUser> {
     const v = await this.api.viewer(siteId);
     if (!v.login) throw new Error("GitHub didn't say who the token belongs to");
