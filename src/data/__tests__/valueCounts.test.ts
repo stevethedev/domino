@@ -365,6 +365,15 @@ describe("countInGroups", () => {
     expect([...out.values()].filter((n) => n !== null).every((n) => n === 1)).toBe(true);
   });
 
+  it("splits a failed group, so one value the site rejects doesn't leave the rest uncounted", async () => {
+    // Jira rejects a search naming a status it doesn't have (another site's): a3 here.
+    const counts = fake({ a1: 2 });
+    const count = vi.fn((add: string) => (add.includes("a3") ? Promise.resolve(null) : counts(add)));
+    const out = await countInGroups(count, candidates(4), false);
+    expect(Object.fromEntries(out)).toEqual({ v0: 0, v1: 2, v2: 0, v3: null });
+    expect(count).toHaveBeenCalledTimes(7); // 4, 2+2, 1+1+1+1
+  });
+
   it("counts each value alone on GitHub, and a failed search as unknown", async () => {
     const count = vi.fn((add: string) => (add === "a1" ? Promise.resolve(null) : Promise.resolve(3)));
     expect([...(await countInGroups(count, candidates(2), true))]).toEqual([
