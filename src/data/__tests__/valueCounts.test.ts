@@ -44,7 +44,8 @@ describe("valueClause", () => {
     expect(valueClause("category", "unknown", true)).toBe("none");
     expect(valueClause("status", "Merged", true)).toEqual({ add: "is:pr is:merged" });
     expect(valueClause("status", "Approved", true)).toBeNull();
-    expect(valueClause("type", "Pull request", true)).toEqual({ add: "is:pr" });
+    // An issue can have a type of its own named "Pull request", which the filter shows with them and `is:pr` leaves out.
+    expect(valueClause("type", "Pull request", true)).toBeNull();
     expect(valueClause("type", "Issue", true)).toBeNull();
     expect(valueClause("priority", NO_PRIORITY, true)).toEqual({ add: "" });
     expect(valueClause("priority", "High", true)).toBe("none");

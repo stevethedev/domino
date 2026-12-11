@@ -89,8 +89,9 @@ function gitHubClause(field: CountField, value: string): Clause {
       return add === undefined ? null : { add };
     }
     case "type":
-      // Issues can carry the organization's own issue types, so only pull requests are exact.
-      return value === "Pull request" ? { add: "is:pr" } : null;
+      // Issues can carry the organization's own issue types, under any name ("Pull request" too,
+      // which `is:pr` would leave out), so no type is exact.
+      return null;
     case "priority":
       return value === NO_PRIORITY ? { add: "" } : "none";
     case "assignee":
