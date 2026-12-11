@@ -1,8 +1,9 @@
 import pLimit from "p-limit";
 import { siteKindOf, type SiteConfig } from "../config/types";
+import type { GraphNode } from "../graph/types";
 import { UNASSIGNED } from "../graph/visible";
 import { USER_SEARCH_MAX, type JiraSource } from "./JiraSource";
-import type { AssigneeAccounts } from "./narrowQuery";
+import { assigneeAccountsOf, type AssigneeAccounts } from "./narrowQuery";
 import type { CountRunner } from "./valueCounts";
 
 /** Lookups in flight at once. */
@@ -81,7 +82,8 @@ export async function lookUpAssignees(
  * this load's tickets, and those each hidden name is looked up under. Any id found under a hidden
  * name is a ticket the filters hide, so an id the lookup misses only costs fetching that ticket to
  * drop it. Ids `saved` from an earlier load are kept only where a site's lookup couldn't settle the
- * name: where it did, they may be a renamed account's, whose tickets the filters no longer hide.
+ * name: where it did, they may be a renamed account's, whose tickets the filters no longer hide. Nor
+ * is one kept that this load's `tickets` show under another name, for the same reason.
  */
 export async function hiddenAssigneeAccounts(
   source: JiraSource,
@@ -90,13 +92,15 @@ export async function hiddenAssigneeAccounts(
   hidden: readonly string[],
   seen: Readonly<Record<string, AssigneeAccounts>> = {},
   saved: Readonly<Record<string, AssigneeAccounts>> = {},
+  tickets: readonly GraphNode[] = [],
 ): Promise<Record<string, AssigneeAccounts>> {
   const { accounts: found, unsettled } = await lookUpAssignees(source, sites, siteIds, hidden, seen);
+  const savedStill = assigneeAccountsOf(tickets, hidden, sites, saved);
   const asked = new Set(siteIds);
   const settles = (siteId: string, name: string): boolean =>
     asked.has(siteId) && !(Object.hasOwn(unsettled, siteId) && unsettled[siteId]?.includes(name));
   const bySite = new Map(Object.entries(found).map(([siteId, byName]) => [siteId, new Map(Object.entries(byName))]));
-  for (const [siteId, byName] of Object.entries(saved))
+  for (const [siteId, byName] of Object.entries(savedStill))
     for (const [name, ids] of Object.entries(byName)) {
       if (settles(siteId, name)) continue;
       const names = bySite.get(siteId) ?? new Map<string, readonly string[]>();

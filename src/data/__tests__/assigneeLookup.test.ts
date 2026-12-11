@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { GraphNode } from "../../graph/types";
 import { UNASSIGNED } from "../../graph/visible";
 import { hiddenAssigneeAccounts } from "../assigneeLookup";
 import { FixtureSource } from "../FixtureSource";
@@ -58,6 +59,16 @@ describe("hiddenAssigneeAccounts", () => {
     const failing = new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"]));
     const saved = { partner: { Ada: ["acc-ada"] } };
     expect(await hiddenAssigneeAccounts(failing, sites, ["partner"], ["Ada"], {}, saved)).toEqual(saved);
+  });
+
+  it("doesn't keep a saved id the site can't settle when the tickets show its account under another name", async () => {
+    const failing = new FixtureSource(mockSites, mockLinkTypes, new Set(["partner"]));
+    const saved = { partner: { Ada: ["acc-ada", "acc-ada-2"] } };
+    // Ada's first account is Bo's now: leaving its tickets out would leave out tickets the filters show.
+    const tickets = [{ siteId: "partner", assigneeName: "Bo", assigneeAccountId: "acc-ada", ghost: false } as GraphNode];
+    expect(await hiddenAssigneeAccounts(failing, sites, ["partner"], ["Ada"], {}, saved, tickets)).toEqual({
+      partner: { Ada: ["acc-ada-2"] },
+    });
   });
 
   it("keeps the ids seen where a site can't be asked", async () => {

@@ -347,10 +347,11 @@ function Shell(): ReactElement {
     const narrow = filters.issues;
     // The account ids behind the hidden assignees, from every ticket seen and looked up on each Jira
     // site, so the sites can leave their tickets out too.
-    const seen = assigneeAccountsOf([...(overviewIssues ?? []), ...loadedIssues], narrow.hiddenAssignees, sites);
+    const tickets = [...(overviewIssues ?? []), ...loadedIssues];
+    const seen = assigneeAccountsOf(tickets, narrow.hiddenAssignees, sites);
     const lookup = ++narrowingLookup.current;
     const clicked = document.activeElement;
-    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts).then(
+    void hiddenAssigneeAccounts(jiraSource, sites, domino.selected, narrow.hiddenAssignees, seen, queryScope.narrowAccounts, tickets).then(
       (accounts) => {
         if (lookup !== narrowingLookup.current) return; // asked again, or the scope changed, since
         const { narrowAccounts: _old, ...base } = queryScope;
