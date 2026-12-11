@@ -45,6 +45,9 @@ export class TauriSource implements JiraSource {
   fetchProjectStatuses(siteId: string, project: string): Promise<RawProjectIssueType[]> {
     return invoke("fetch_project_statuses", { siteId, project });
   }
+  findUsers(siteId: string, query: string): Promise<RawUser[]> {
+    return invoke("find_users", { siteId, query });
+  }
   fetchMyself(siteId: string): Promise<RawUser> {
     return invoke("fetch_myself", { siteId });
   }

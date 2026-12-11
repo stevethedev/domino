@@ -3,7 +3,7 @@ import { prefersReducedMotion } from "./lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { limitsOf, type SiteConfig } from "./config/types";
 import { buildGraph } from "./graph/buildGraph";
-import { assigneeAccountsOf, type AssigneeAccounts } from "./data/narrowQuery";
+import { assigneeAccountsOf } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
 import { collapseEpics, summaryUid } from "./graph/collapse";
@@ -141,7 +141,6 @@ export function App(): ReactElement {
 
 /** About how many tickets a site's search matches (the query editor's live count). */
 const NO_SITES: readonly SiteConfig[] = [];
-const NO_ACCOUNTS: Readonly<Record<string, AssigneeAccounts>> = {};
 const countQuery = (siteId: string, query: string): Promise<number> => jiraSource.countByJql(siteId, query);
 
 function Shell(): ReactElement {
@@ -301,15 +300,27 @@ function Shell(): ReactElement {
     [overCap, overviewIssues],
   );
   const serverValues = useServerFilterValues(jiraSource, cutShort, domino.config?.sites ?? NO_SITES);
-  // No assignee account ids: those on the searched tickets may miss another account with the same
-  // name, which the filters would count under it, so named assignees count from what was searched.
-  // No site counting either when a site's search failed: its tickets aren't among the searches,
+  // The assignees' Jira account ids seen on the searched tickets: the count looks each name up on
+  // its site too, as these may miss another account with the same name (and the site's lookup, an
+  // inactive one these have).
+  const countAccounts = useMemo(
+    () =>
+      cutShort
+        ? assigneeAccountsOf(
+            cutShort.nodes,
+            [...new Set(cutShort.nodes.flatMap((n) => n.assigneeName ?? []))],
+            domino.config?.sites ?? NO_SITES,
+          )
+        : {},
+    [cutShort, domino.config],
+  );
+  // No site counting when a site's search failed: its tickets aren't among the searches,
   // so their sums would miss them while saying they're for the whole query.
   const valueCounter = useValueCounts(
     jiraSource,
     cutShort && !overCap?.uncounted ? overCap?.searches : undefined,
     domino.config?.sites ?? NO_SITES,
-    NO_ACCOUNTS,
+    countAccounts,
     cutShort?.nodes ?? NO_NODES,
   );
   const narrowing = overCap
