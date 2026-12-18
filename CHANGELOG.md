@@ -1,5 +1,11 @@
 # domino
 
+## 0.10.0
+
+### Minor Changes
+
+- [#77](https://github.com/stevethedev/domino/pull/77) [`9c1b5e4`](https://github.com/stevethedev/domino/commit/9c1b5e4fb9b890e6eb7fac3dff099f21904542da) Thanks [@stevethedev](https://github.com/stevethedev)! - GitHub issues show their native status (Backlog, Todo, In progress, In review, Done, Not planned, Duplicate, or a repository's own), in the matching category, and the status filter offers GitHub's default statuses. An issue closed as a duplicate with no status now reads Duplicate. On an Enterprise Server without issue statuses, Domino asks again without them and keeps to Open and Closed. On github.com, the Display filters count tickets by status exactly using GitHub's `status:` search.
+
 ## 0.9.0
 
 ### Minor Changes
