@@ -1,11 +1,24 @@
 # The fields Domino draws, for issues and pull requests alike. The webview maps them onto its
 # Jira-shaped model (src/data/github/toRaw.ts), so keep the two in step.
+# An issue's native status (GitHub's planning status). Its own fragment so a server without the field
+# (older GitHub Enterprise Server) can be sent the queries with this body swapped out (github.rs).
+fragment IssueStatus on Issue {
+  status {
+    name
+    category {
+      key
+      state
+    }
+  }
+}
+
 fragment LinkedIssue on Issue {
   __typename
   number
   title
   state
   stateReason
+  ...IssueStatus
   repository {
     nameWithOwner
   }
@@ -59,6 +72,7 @@ fragment IssueTicket on Issue {
   url
   state
   stateReason
+  ...IssueStatus
   createdAt
   closedAt
   body

@@ -394,11 +394,36 @@ const ghUser = (login, name) => ({ login, name, avatarUrl: "" });
 const GH_USERS = { jonas: ghUser("jonasberg", ME), dana: ghUser("danaw", "Dana Whitfield"), priya: ghUser("priyar", "Priya Raman") };
 const GH_MILESTONE = { id: "MI_v2", title: "Checkout v2 (web)", dueOn: at(10, 0).toISOString(), state: "OPEN" };
 
-// [key, kind, state, title, author, assignee|null, extra]; state: open | completed | not_planned | draft | merged
+// [key, kind, state, title, author, assignee|null, extra]; state: open | completed | not_planned | draft | merged.
+// An issue's `status` is its native status, [name, category key]; one without keeps to its state.
 const GH_ITEMS = [
-  ["acme/web#30", "issue", "open", "Checkout v2 web rollout", "dana", "dana", { type: "Feature", milestone: true, created: -12 }],
-  ["acme/web#31", "issue", "open", "Card form redesign", "dana", "jonas", { type: "Task", milestone: true, created: -9 }],
-  ["acme/web#32", "issue", "completed", "Saved cards list", "dana", "priya", { type: "Task", milestone: true, created: -9, closed: -1 }],
+  [
+    "acme/web#30",
+    "issue",
+    "open",
+    "Checkout v2 web rollout",
+    "dana",
+    "dana",
+    { type: "Feature", milestone: true, created: -12, status: ["In progress", "started"] },
+  ],
+  [
+    "acme/web#31",
+    "issue",
+    "open",
+    "Card form redesign",
+    "dana",
+    "jonas",
+    { type: "Task", milestone: true, created: -9, status: ["In review", "started"] },
+  ],
+  [
+    "acme/web#32",
+    "issue",
+    "completed",
+    "Saved cards list",
+    "dana",
+    "priya",
+    { type: "Task", milestone: true, created: -9, closed: -1, status: ["Done", "completed"] },
+  ],
   [
     "acme/api#12",
     "issue",
@@ -409,6 +434,7 @@ const GH_ITEMS = [
     {
       type: "Task",
       created: -6,
+      status: ["Backlog", "backlog"],
       body: `Needed by the checkout work in [CORE-11](${SITES.acme}/browse/CORE-11) before the web form can ship.`,
     },
   ],
@@ -441,7 +467,7 @@ const ghParts = (key) => {
 };
 const ghRow = (key) => GH_ITEMS.find((r) => r[0] === key);
 const ghLinked = (key) => {
-  const [, kind, state, title] = ghRow(key);
+  const [, kind, state, title, , , extra] = ghRow(key);
   const { repo, number } = ghParts(key);
   const base = { number, title, repository: { nameWithOwner: repo } };
   if (kind === "pr")
@@ -453,7 +479,9 @@ const ghLinked = (key) => {
       merged: state === "merged",
     };
   const closed = state !== "open";
-  return { __typename: "Issue", ...base, state: closed ? "CLOSED" : "OPEN", stateReason: closed ? state.toUpperCase() : null };
+  const issueState = closed ? "CLOSED" : "OPEN";
+  const status = extra.status ? { name: extra.status[0], category: { key: extra.status[1], state: issueState } } : null;
+  return { __typename: "Issue", ...base, state: issueState, stateReason: closed ? state.toUpperCase() : null, status };
 };
 const crossRef = (source, willCloseTarget) => ({ __typename: "CrossReferencedEvent", willCloseTarget, source: ghLinked(source) });
 
@@ -501,6 +529,7 @@ function ghNode([key, kind, state, title, author, assignee, extra]) {
   return {
     ...node,
     stateReason: linked.stateReason,
+    status: linked.status,
     issueType: { name: extra.type },
     parent: parent ? ghLinked(parent) : null,
     subIssuesSummary: { total: GH_SUB_ISSUES.filter(([p]) => p === key).length },

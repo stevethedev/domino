@@ -64,7 +64,7 @@ describe("toRawIssue", () => {
     expect(status(node("a/b#1"))).toBe("Open/new");
     expect(status(node("a/b#1", { state: "CLOSED", stateReason: "COMPLETED" }))).toBe("Closed/done");
     expect(status(node("a/b#1", { state: "CLOSED", stateReason: "NOT_PLANNED" }))).toBe("Not planned/done");
-    expect(status(node("a/b#1", { state: "CLOSED", stateReason: "DUPLICATE" }))).toBe("Not planned/done");
+    expect(status(node("a/b#1", { state: "CLOSED", stateReason: "DUPLICATE" }))).toBe("Duplicate/done");
     const pr = (extra: Partial<GhNode>): GhNode => ({ ...linkedPull("a/b#2"), id: "PR_2", ...extra });
     expect(status(pr({ isDraft: true }))).toBe("Draft/indeterminate");
     expect(status(pr({}))).toBe("In review/indeterminate");
@@ -73,6 +73,40 @@ describe("toRawIssue", () => {
     expect(status(pr({ pullState: "CLOSED" }))).toBe("Closed/done");
     expect(status(pr({ pullState: "MERGED" }))).toBe("Merged/done");
     expect(raw(pr({})).fields.issuetype).toEqual({ name: "Pull request" });
+  });
+
+  it("shows an issue's native status in its kind's category", () => {
+    const status = (n: GhNode): string => {
+      const s = raw(n).fields.status;
+      return `${s?.id ?? "?"}/${s?.name ?? "?"}/${s?.statusCategory?.key ?? "?"}`;
+    };
+    const native = (name: string, key: string, state: "OPEN" | "CLOSED" = "OPEN"): Partial<GhNode> => ({
+      state,
+      status: { name, category: { key, state } },
+    });
+    expect(status(node("a/b#1", native("Backlog", "backlog")))).toBe("gh-status:backlog/Backlog/new");
+    expect(status(node("a/b#1", native("Todo", "planned")))).toBe("gh-status:todo/Todo/new");
+    expect(status(node("a/b#1", native("In progress", "started")))).toBe("gh-status:in progress/In progress/indeterminate");
+    expect(status(node("a/b#1", native("Done", "completed", "CLOSED")))).toBe("gh-status:done/Done/done");
+    expect(status(node("a/b#1", native("Won't do", "not_planned", "CLOSED")))).toBe("gh-status:won't do/Won't do/done");
+    expect(status(node("a/b#1", native("Duplicate", "duplicate", "CLOSED")))).toBe("gh-status:duplicate/Duplicate/done");
+    // A kind GitHub adds later goes by whether it closes the issue.
+    expect(status(node("a/b#1", native("Shelved", "someday", "CLOSED")))).toBe("gh-status:shelved/Shelved/done");
+    expect(status(node("a/b#1", native("Triage", "inbox")))).toBe("gh-status:triage/Triage/new");
+    // No status, or a server without them: the issue's state decides.
+    expect(status(node("a/b#1", { status: null }))).toBe("gh-open/Open/new");
+    expect(status(node("a/b#1", { status: { name: " " } }))).toBe("gh-open/Open/new");
+  });
+
+  it("reads native statuses on linked issues but not on pull requests", () => {
+    const blocker = linkedIssue("a/b#3", { status: { name: "In review", category: { key: "started", state: "OPEN" } } });
+    const issue = raw(node("a/b#1", { blockedBy: { nodes: [blocker] } }));
+    expect(issue.fields.issuelinks?.[0]?.inwardIssue?.fields.status).toMatchObject({
+      name: "In review",
+      statusCategory: { key: "indeterminate" },
+    });
+    const pr = raw({ ...linkedPull("a/b#2"), id: "PR_2", isDraft: true, status: { name: "Done", category: { key: "completed" } } });
+    expect(pr.fields.status?.name).toBe("Draft");
   });
 
   it("shows an open pull request's review state as its status", () => {

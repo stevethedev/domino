@@ -27,6 +27,7 @@ fn matches_term(node: &Value, term: &str, viewer: &str) -> bool {
     let is_pr = node.get("__typename").and_then(Value::as_str) == Some("PullRequest");
     // Pull requests' state is aliased to `pullState` (see pull_fragments.graphql).
     let state = node.get(if is_pr { "pullState" } else { "state" }).and_then(Value::as_str).unwrap_or_default();
+    let status = node.pointer("/status/name").and_then(Value::as_str).filter(|s| !s.is_empty());
     let Some((qualifier, value)) = term.split_once(':') else { return true };
     let value = value.strip_prefix('"').map_or(value, |v| v.strip_suffix('"').unwrap_or(v));
     let hit = match (qualifier.to_ascii_lowercase().as_str(), value.to_ascii_lowercase().as_str()) {
@@ -38,6 +39,10 @@ fn matches_term(node: &Value, term: &str, viewer: &str) -> bool {
         ("is" | "type", "issue") => !is_pr,
         ("is" | "type", "pr") => is_pr,
         ("draft", v) => is_pr && (node.get("isDraft").and_then(Value::as_bool) == Some(true)) == (v == "true"),
+        ("status", v) => status.is_some_and(|s| s.eq_ignore_ascii_case(v)),
+        ("no", "status") => status.is_none(),
+        ("has", "status") => status.is_some(),
+        ("reason", v) => node.get("stateReason").and_then(Value::as_str).is_some_and(|r| r.replace('_', " ").eq_ignore_ascii_case(v)),
         ("assignee", v) => {
             let login = if v == "@me" { viewer } else { v };
             node.pointer("/assignees/nodes")
@@ -264,6 +269,20 @@ mod tests {
         // A quoted phrase is one term: its OR and parenthesis are words, not syntax.
         assert_eq!(keys(&m.search(&gh(), "org:acme \"(x OR y\" is:open", None).await.unwrap()), plain);
         assert_eq!(keys(&m.search(&gh(), "(org:acme NOT) is:open", None).await.unwrap()), plain);
+    }
+
+    #[tokio::test]
+    async fn searches_native_issue_statuses_and_close_reasons() {
+        let m = GitHubMock::new(HashSet::new()).unwrap();
+        let find = |q: &'static str| {
+            let m = &m;
+            async move { keys(&m.search(&gh(), q, None).await.unwrap()) }
+        };
+        assert_eq!(find("status:backlog").await, ["acme/api#12"]);
+        assert_eq!(find("status:\"In review\"").await, ["acme/web#31"]);
+        assert_eq!(find("is:issue no:status").await, ["acme/api#15"]);
+        assert_eq!(find("is:issue has:status").await.len(), 4);
+        assert_eq!(find("reason:\"not planned\"").await, ["acme/api#15"]);
     }
 
     #[tokio::test]

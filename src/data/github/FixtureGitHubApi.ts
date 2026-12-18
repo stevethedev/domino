@@ -31,6 +31,9 @@ function matchesTerm(node: GhNode, rawTerm: string, viewer: string): boolean {
   else if ((qualifier === "is" || qualifier === "type") && value === "issue") hit = !pull;
   else if ((qualifier === "is" || qualifier === "type") && value === "pr") hit = pull;
   else if (qualifier === "draft") hit = pull && (node.isDraft === true) === (value === "true");
+  else if (qualifier === "status") hit = node.status?.name?.toLowerCase() === value;
+  else if ((qualifier === "no" || qualifier === "has") && value === "status") hit = !node.status?.name === (qualifier === "no");
+  else if (qualifier === "reason") hit = node.stateReason?.toLowerCase().replace("_", " ") === value;
   else if (qualifier === "assignee") {
     const login = value === "@me" ? viewer.toLowerCase() : value;
     hit = (node.assignees?.nodes ?? []).some((a) => a?.login?.toLowerCase() === login);

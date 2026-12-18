@@ -102,6 +102,26 @@ pub(crate) const fn viewer_query() -> &'static str {
     VIEWER
 }
 
+const ISSUE_STATUS_FRAGMENT: &str = "fragment IssueStatus on Issue {";
+
+/// The query with the `IssueStatus` fragment's selection swapped for `__typename`, for a server whose
+/// `Issue` has no `status` field (older GitHub Enterprise Server). The spreads stay, so it still parses.
+pub(crate) fn without_issue_status(query: &str) -> String {
+    let Some((before, after)) = query.split_once(ISSUE_STATUS_FRAGMENT) else { return query.to_owned() };
+    let mut depth = 1;
+    let close = after.char_indices().find_map(|(i, c)| {
+        depth += match c {
+            '{' => 1,
+            '}' => -1,
+            _ => 0,
+        };
+        (depth == 0).then_some(i)
+    });
+    close
+        .and_then(|i| after.get(i..))
+        .map_or_else(|| query.to_owned(), |rest| format!("{before}{ISSUE_STATUS_FRAGMENT}\n  __typename\n{rest}"))
+}
+
 /// One aliased `repository(...) { issueOrPullRequest(...) }` field per key (`k0`, `k1`, ...). Keys go
 /// in as variables (`$o0`, `$r0`, `$n0`, ...), never into the query text.
 pub(crate) fn issues_query(count: usize) -> String {
@@ -173,6 +193,18 @@ mod tests {
         }
         let sub = sub_issues_query();
         assert!(!sub.contains("fragment PullTicket") && sub.contains("...IssueTicket"));
+    }
+
+    #[test]
+    fn issue_status_can_be_left_out_and_the_query_still_uses_its_fragment() {
+        for q in [search_query(), issues_query(2), sub_issues_query()] {
+            assert!(q.contains("status {"), "the status is asked for");
+            let stripped = without_issue_status(&q);
+            assert!(!stripped.contains("status {") && !stripped.contains("category"), "{stripped}");
+            assert!(stripped.contains("fragment IssueStatus on Issue {\n  __typename\n}"), "{stripped}");
+            assert!(stripped.contains("...IssueStatus") && stripped.contains("fragment LinkedIssue on Issue"));
+        }
+        assert_eq!(without_issue_status(count_query()), count_query());
     }
 
     #[test]
