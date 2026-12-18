@@ -33,7 +33,8 @@ pub(crate) struct GitHubHttp {
     secrets: Arc<dyn SecretStore>,
     /// Base for retry backoff; shortened in tests.
     backoff: Duration,
-    /// Sites whose `Issue` has no `status` field (older GitHub Enterprise Server): their queries leave it out.
+    /// GraphQL endpoints whose `Issue` has no `status` field (older GitHub Enterprise Server): queries
+    /// there leave it out. By endpoint, not site: editing a site's URL keeps its id.
     no_issue_status: Mutex<HashSet<String>>,
 }
 
@@ -81,7 +82,7 @@ impl GitHubHttp {
     }
 
     fn lacks_issue_status(&self, site: &SiteConfig) -> bool {
-        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).contains(&site.id)
+        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).contains(&endpoint(site))
     }
 
     /// Runs one query and returns its `data`. With `allow_missing`, errors that only say something
@@ -95,7 +96,7 @@ impl GitHubHttp {
             return data_of(site, reply, allow_missing);
         }
         log::info!("{}: no issue statuses on this server, leaving them out", site.id);
-        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).insert(site.id.clone());
+        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).insert(endpoint(site));
         let reply = self.post(site, &without_issue_status(query), &variables).await?;
         data_of(site, reply, allow_missing)
     }
@@ -439,6 +440,24 @@ mod tests {
             .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["query"].as_str().unwrap().contains("status {"))
             .collect();
         assert_eq!(asked, [true, false, false]);
+    }
+
+    #[tokio::test]
+    async fn a_site_moved_to_another_server_asks_that_one_for_issue_statuses() {
+        let f = fixture().await;
+        Mock::given(method("POST")).respond_with(NoIssueStatus).mount(&f.server).await;
+        f.backend.search(&f.site, "repo:a/b", None).await.unwrap();
+        // The same site (an edit keeps its id), now on a server that has statuses.
+        let moved_to = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[node("a/b#1")], None)))
+            .mount(&moved_to)
+            .await;
+        let moved = SiteConfig { base_url: moved_to.uri(), ..f.site.clone() };
+        f.backend.search(&moved, "repo:a/b", None).await.unwrap();
+        let reqs = moved_to.received_requests().await.unwrap();
+        let query: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        assert!(query["query"].as_str().unwrap().contains("status {"));
     }
 
     #[tokio::test]
