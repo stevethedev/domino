@@ -6,8 +6,8 @@
 //! - Error messages never include the token or request headers.
 
 use super::{
-    check_key, count_query, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, GitHubBackend, GitHubResult,
-    IssueRef, SearchPage, KEY_BATCH,
+    check_key, count_query, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, without_issue_status,
+    GitHubBackend, GitHubResult, IssueRef, SearchPage, KEY_BATCH,
 };
 use crate::config::{SiteAuth, SiteConfig, SiteKind};
 use crate::jira::oauth::truncate;
@@ -16,7 +16,9 @@ use async_trait::async_trait;
 use reqwest::header::HeaderMap;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Search results per page. Each result brings its links along, so pages are kept smallish.
@@ -31,6 +33,9 @@ pub(crate) struct GitHubHttp {
     secrets: Arc<dyn SecretStore>,
     /// Base for retry backoff; shortened in tests.
     backoff: Duration,
+    /// GraphQL endpoints whose `Issue` has no `status` field (older GitHub Enterprise Server): queries
+    /// there leave it out. By endpoint, not site: editing a site's URL keeps its id.
+    no_issue_status: Mutex<HashSet<String>>,
 }
 
 /// Where a site's GraphQL API lives: github.com's and GHE.com's (data residency) on their own `api.`
@@ -60,7 +65,7 @@ fn requested_wait(headers: &HeaderMap) -> Option<Duration> {
 
 impl GitHubHttp {
     pub(crate) fn new(http: reqwest::Client, secrets: Arc<dyn SecretStore>) -> Self {
-        Self { http, secrets, backoff: Duration::from_secs(1) }
+        Self { http, secrets, backoff: Duration::from_secs(1), no_issue_status: Mutex::default() }
     }
 
     #[cfg(test)]
@@ -76,9 +81,28 @@ impl GitHubHttp {
         }
     }
 
+    fn lacks_issue_status(&self, site: &SiteConfig) -> bool {
+        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).contains(&endpoint(site))
+    }
+
     /// Runs one query and returns its `data`. With `allow_missing`, errors that only say something
     /// wasn't found (a deleted issue, a repo the token can't see) leave that field null instead of failing.
+    /// A server without issue statuses is asked again without them, and from then on never asked for them.
     async fn graphql(&self, site: &SiteConfig, query: &str, variables: Value, allow_missing: bool) -> GitHubResult<Value> {
+        let stripped = self.lacks_issue_status(site);
+        let sent: Cow<'_, str> = if stripped { without_issue_status(query).into() } else { query.into() };
+        let reply = self.post(site, &sent, &variables).await?;
+        if stripped || !rejects_issue_status(&reply) {
+            return data_of(site, reply, allow_missing);
+        }
+        log::info!("{}: no issue statuses on this server, leaving them out", site.id);
+        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).insert(endpoint(site));
+        let reply = self.post(site, &without_issue_status(query), &variables).await?;
+        data_of(site, reply, allow_missing)
+    }
+
+    /// Sends one query, retrying rate limits, and returns the reply to a successful request.
+    async fn post(&self, site: &SiteConfig, query: &str, variables: &Value) -> GitHubResult<Value> {
         let token = self.token(site)?;
         let url = endpoint(site);
         let body = json!({ "query": query, "variables": variables });
@@ -115,7 +139,7 @@ impl GitHubHttp {
             if !status.is_success() {
                 return Err(describe_error(site, status, &reply, wait));
             }
-            return data_of(site, reply, allow_missing);
+            return Ok(reply);
         }
     }
 
@@ -157,6 +181,15 @@ fn next_cursor(conn: &Value) -> Option<String> {
         return None;
     }
     page.get("endCursor").and_then(Value::as_str).map(String::from)
+}
+
+/// Whether the reply rejects the query for asking for `Issue.status`, a field the server doesn't have.
+fn rejects_issue_status(reply: &Value) -> bool {
+    reply.get("errors").and_then(Value::as_array).into_iter().flatten().any(|e| {
+        let ext = e.get("extensions");
+        let is = |k: &str, v: &str| ext.and_then(|x| x.get(k)).and_then(Value::as_str) == Some(v);
+        is("code", "undefinedField") && is("typeName", "Issue") && is("fieldName", "status")
+    })
 }
 
 /// `data` from a 200 reply, unless it carries errors. With `allow_missing`, an error about one field
@@ -371,6 +404,74 @@ mod tests {
             .mount(&f.server)
             .await;
         assert_eq!(f.backend.search(&f.site, "repo:a/b", Some(2)).await.unwrap().len(), 2);
+    }
+
+    /// A server without issue statuses: it rejects any query asking for `Issue.status`.
+    struct NoIssueStatus;
+
+    impl Respond for NoIssueStatus {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let asks = body["query"].as_str().unwrap().contains("status {");
+            ResponseTemplate::new(200).set_body_json(if asks {
+                json!({ "errors": [{
+                    "path": ["fragment IssueStatus", "status"],
+                    "extensions": { "code": "undefinedField", "typeName": "Issue", "fieldName": "status" },
+                    "message": "Field 'status' doesn't exist on type 'Issue'"
+                }] })
+            } else {
+                page(&[node("a/b#1")], None)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_without_issue_statuses_is_asked_again_without_them_and_then_never_for_them() {
+        let f = fixture().await;
+        Mock::given(method("POST")).respond_with(NoIssueStatus).mount(&f.server).await;
+        assert_eq!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap().len(), 1);
+        assert_eq!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap().len(), 1);
+        let asked: Vec<bool> = f
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["query"].as_str().unwrap().contains("status {"))
+            .collect();
+        assert_eq!(asked, [true, false, false]);
+    }
+
+    #[tokio::test]
+    async fn a_site_moved_to_another_server_asks_that_one_for_issue_statuses() {
+        let f = fixture().await;
+        Mock::given(method("POST")).respond_with(NoIssueStatus).mount(&f.server).await;
+        f.backend.search(&f.site, "repo:a/b", None).await.unwrap();
+        // The same site (an edit keeps its id), now on a server that has statuses.
+        let moved_to = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page(&[node("a/b#1")], None)))
+            .mount(&moved_to)
+            .await;
+        let moved = SiteConfig { base_url: moved_to.uri(), ..f.site.clone() };
+        f.backend.search(&moved, "repo:a/b", None).await.unwrap();
+        let reqs = moved_to.received_requests().await.unwrap();
+        let query: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        assert!(query["query"].as_str().unwrap().contains("status {"));
+    }
+
+    #[tokio::test]
+    async fn other_undefined_fields_still_fail() {
+        let f = fixture().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "errors": [{
+                "extensions": { "code": "undefinedField", "typeName": "Issue", "fieldName": "issueType" },
+                "message": "Field 'issueType' doesn't exist on type 'Issue'"
+            }] })))
+            .expect(1)
+            .mount(&f.server)
+            .await;
+        assert!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap_err().contains("issueType"));
     }
 
     #[tokio::test]

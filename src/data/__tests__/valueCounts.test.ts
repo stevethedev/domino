@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { issueNode } from "../../graph/buildGraph";
 import type { GraphNode } from "../../graph/types";
+import type { SiteConfig, SiteKind } from "../../config/types";
 import { NO_PRIORITY, UNASSIGNED } from "../../graph/visible";
 import { getOrThrow } from "../../lib/guards";
 import { FixtureSource } from "../FixtureSource";
@@ -20,6 +21,7 @@ import {
   MAX_COUNTED_VALUES,
   MAX_GROUP,
   MAX_GROUP_SEARCHES,
+  searchDialectOf,
   valueClause,
   type CountField,
   type CountRunner,
@@ -29,27 +31,61 @@ const sites = mockConfig.sites;
 
 describe("valueClause", () => {
   it("writes Jira clauses by category id, name, empty field and account id", () => {
-    expect(valueClause("category", "done", false)).toEqual({ add: "statusCategory = 3" });
-    expect(valueClause("category", "unknown", false)).toBeNull();
-    expect(valueClause("status", 'Say "hi"', false)).toEqual({ add: 'status = "Say \\"hi\\""' });
-    expect(valueClause("priority", NO_PRIORITY, false)).toEqual({ add: "priority is EMPTY" });
-    expect(valueClause("assignee", UNASSIGNED, false)).toEqual({ add: "assignee is EMPTY" });
-    expect(valueClause("assignee", "Ada", false, { Ada: ["a1", "a2"] })).toEqual({ add: 'assignee in ("a1", "a2")' });
-    expect(valueClause("assignee", "Ada", false)).toBeNull();
-    expect(valueClause("assignee", "Ada", false, { Ada: [] })).toBe("none");
+    expect(valueClause("category", "done", "jql")).toEqual({ add: "statusCategory = 3" });
+    expect(valueClause("category", "unknown", "jql")).toBeNull();
+    expect(valueClause("status", 'Say "hi"', "jql")).toEqual({ add: 'status = "Say \\"hi\\""' });
+    expect(valueClause("priority", NO_PRIORITY, "jql")).toEqual({ add: "priority is EMPTY" });
+    expect(valueClause("assignee", UNASSIGNED, "jql")).toEqual({ add: "assignee is EMPTY" });
+    expect(valueClause("assignee", "Ada", "jql", { Ada: ["a1", "a2"] })).toEqual({ add: 'assignee in ("a1", "a2")' });
+    expect(valueClause("assignee", "Ada", "jql")).toBeNull();
+    expect(valueClause("assignee", "Ada", "jql", { Ada: [] })).toBe("none");
   });
 
   it("writes only what GitHub search can say exactly", () => {
-    expect(valueClause("category", "inprogress", true)).toEqual({ add: "is:pr is:open" });
-    expect(valueClause("category", "unknown", true)).toBe("none");
-    expect(valueClause("status", "Merged", true)).toEqual({ add: "is:pr is:merged" });
-    expect(valueClause("status", "Approved", true)).toBeNull();
+    // An open issue's native status decides between to do and in progress, which search can't say on every server.
+    expect(valueClause("category", "inprogress", "github")).toBeNull();
+    expect(valueClause("category", "todo", "github")).toBeNull();
+    expect(valueClause("category", "done", "github")).toEqual({ add: "is:closed" });
+    // Issues can have native statuses named "Draft", and "Open" stands for issues with none.
+    expect(valueClause("status", "Draft", "github")).toBeNull();
+    expect(valueClause("status", "Open", "github")).toBeNull();
+    expect(valueClause("category", "unknown", "github")).toBe("none");
+    expect(valueClause("status", "Merged", "github")).toEqual({ add: "is:pr is:merged" });
+    expect(valueClause("status", "Approved", "github")).toBeNull();
     // An issue can have a type of its own named "Pull request", which the filter shows with them and `is:pr` leaves out.
-    expect(valueClause("type", "Pull request", true)).toBeNull();
-    expect(valueClause("type", "Issue", true)).toBeNull();
-    expect(valueClause("priority", NO_PRIORITY, true)).toEqual({ add: "" });
-    expect(valueClause("priority", "High", true)).toBe("none");
-    expect(valueClause("assignee", "Ada", true)).toBeNull();
+    expect(valueClause("type", "Pull request", "github")).toBeNull();
+    expect(valueClause("type", "Issue", "github")).toBeNull();
+    expect(valueClause("priority", NO_PRIORITY, "github")).toEqual({ add: "" });
+    expect(valueClause("priority", "High", "github")).toBe("none");
+    expect(valueClause("assignee", "Ada", "github")).toBeNull();
+  });
+
+  it("counts statuses by name on github.com, which has native issue statuses", () => {
+    const clause = (value: string): unknown => valueClause("status", value, "githubStatuses");
+    expect(clause("Backlog")).toEqual({ add: 'is:issue status:"Backlog"' });
+    expect(clause("Ready for QA")).toEqual({ add: 'is:issue status:"Ready for QA"' });
+    // Domino's own names: its tickets under the name, and issues whose native status has it.
+    expect(clause("Draft")).toEqual({ add: '(is:pr is:open draft:true) OR (is:issue status:"Draft")' });
+    expect(clause("Not planned")).toEqual({
+      add: '(is:issue status:"Not planned") OR (is:issue is:closed no:status reason:"not planned")',
+    });
+    expect(clause("Duplicate")).toEqual({ add: '(is:issue status:"Duplicate") OR (is:issue is:closed no:status reason:duplicate)' });
+    expect(clause("Merged")).toEqual({ add: "is:pr is:merged" });
+    for (const name of ["Open", "Closed", "In review", "Approved", "Needs changes", "draft", "open"]) expect(clause(name)).toBeNull();
+    // A name search can't quote.
+    expect(clause('Say "hi"')).toBeNull();
+    // Categories go by the status's category, and search only takes names.
+    expect(valueClause("category", "todo", "githubStatuses")).toBeNull();
+    expect(valueClause("category", "inprogress", "githubStatuses")).toBeNull();
+    expect(valueClause("category", "done", "githubStatuses")).toEqual({ add: "is:closed" });
+  });
+
+  it("tells github.com from Enterprise Server", () => {
+    const site = (baseUrl: string, kind: SiteKind = "github"): Pick<SiteConfig, "kind" | "baseUrl"> => ({ kind, baseUrl });
+    expect(searchDialectOf(site("https://github.com"))).toBe("githubStatuses");
+    expect(searchDialectOf(site("https://GitHub.com/"))).toBe("githubStatuses");
+    expect(searchDialectOf(site("https://ghe.acme.example"))).toBe("github");
+    expect(searchDialectOf(site("https://acme.atlassian.net", "jira"))).toBe("jql");
   });
 });
 

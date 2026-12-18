@@ -1,5 +1,5 @@
 {
-  "generatedOn": "2026-10-29",
+  "generatedOn": "2026-12-18",
   "issues": [
     {
       "__typename": "Issue",
@@ -8,7 +8,7 @@
       "title": "Checkout v2 web rollout",
       "url": "https://github.com/acme/web/issues/30",
       "state": "OPEN",
-      "createdAt": "2026-10-17T15:00:00.000Z",
+      "createdAt": "2026-12-06T15:00:00.000Z",
       "closedAt": null,
       "body": "",
       "bodyText": "",
@@ -32,10 +32,17 @@
       "milestone": {
         "id": "MI_v2",
         "title": "Checkout v2 (web)",
-        "dueOn": "2026-11-08T00:00:00.000Z",
+        "dueOn": "2026-12-28T00:00:00.000Z",
         "state": "OPEN"
       },
       "stateReason": null,
+      "status": {
+        "name": "In progress",
+        "category": {
+          "key": "started",
+          "state": "OPEN"
+        }
+      },
       "issueType": {
         "name": "Feature"
       },
@@ -63,7 +70,7 @@
       "title": "Card form redesign",
       "url": "https://github.com/acme/web/issues/31",
       "state": "OPEN",
-      "createdAt": "2026-10-20T15:00:00.000Z",
+      "createdAt": "2026-12-09T15:00:00.000Z",
       "closedAt": null,
       "body": "",
       "bodyText": "",
@@ -87,10 +94,17 @@
       "milestone": {
         "id": "MI_v2",
         "title": "Checkout v2 (web)",
-        "dueOn": "2026-11-08T00:00:00.000Z",
+        "dueOn": "2026-12-28T00:00:00.000Z",
         "state": "OPEN"
       },
       "stateReason": null,
+      "status": {
+        "name": "In review",
+        "category": {
+          "key": "started",
+          "state": "OPEN"
+        }
+      },
       "issueType": {
         "name": "Task"
       },
@@ -102,7 +116,14 @@
           "nameWithOwner": "acme/web"
         },
         "state": "OPEN",
-        "stateReason": null
+        "stateReason": null,
+        "status": {
+          "name": "In progress",
+          "category": {
+            "key": "started",
+            "state": "OPEN"
+          }
+        }
       },
       "subIssuesSummary": {
         "total": 0
@@ -117,7 +138,14 @@
               "nameWithOwner": "acme/api"
             },
             "state": "OPEN",
-            "stateReason": null
+            "stateReason": null,
+            "status": {
+              "name": "Backlog",
+              "category": {
+                "key": "backlog",
+                "state": "OPEN"
+              }
+            }
           }
         ]
       },
@@ -154,8 +182,8 @@
       "title": "Saved cards list",
       "url": "https://github.com/acme/web/issues/32",
       "state": "CLOSED",
-      "createdAt": "2026-10-20T15:00:00.000Z",
-      "closedAt": "2026-10-28T15:00:00.000Z",
+      "createdAt": "2026-12-09T15:00:00.000Z",
+      "closedAt": "2026-12-17T15:00:00.000Z",
       "body": "",
       "bodyText": "",
       "repository": {
@@ -178,10 +206,17 @@
       "milestone": {
         "id": "MI_v2",
         "title": "Checkout v2 (web)",
-        "dueOn": "2026-11-08T00:00:00.000Z",
+        "dueOn": "2026-12-28T00:00:00.000Z",
         "state": "OPEN"
       },
       "stateReason": "COMPLETED",
+      "status": {
+        "name": "Done",
+        "category": {
+          "key": "completed",
+          "state": "CLOSED"
+        }
+      },
       "issueType": {
         "name": "Task"
       },
@@ -193,7 +228,14 @@
           "nameWithOwner": "acme/web"
         },
         "state": "OPEN",
-        "stateReason": null
+        "stateReason": null,
+        "status": {
+          "name": "In progress",
+          "category": {
+            "key": "started",
+            "state": "OPEN"
+          }
+        }
       },
       "subIssuesSummary": {
         "total": 0
@@ -234,7 +276,7 @@
       "title": "Card tokenization endpoint",
       "url": "https://github.com/acme/api/issues/12",
       "state": "OPEN",
-      "createdAt": "2026-10-23T15:00:00.000Z",
+      "createdAt": "2026-12-12T15:00:00.000Z",
       "closedAt": null,
       "body": "Needed by the checkout work in [CORE-11](https://acme.atlassian.net/browse/CORE-11) before the web form can ship.",
       "bodyText": "Needed by the checkout work in CORE-11 before the web form can ship.",
@@ -257,6 +299,13 @@
       },
       "milestone": null,
       "stateReason": null,
+      "status": {
+        "name": "Backlog",
+        "category": {
+          "key": "backlog",
+          "state": "OPEN"
+        }
+      },
       "issueType": {
         "name": "Task"
       },
@@ -277,7 +326,14 @@
               "nameWithOwner": "acme/web"
             },
             "state": "OPEN",
-            "stateReason": null
+            "stateReason": null,
+            "status": {
+              "name": "In review",
+              "category": {
+                "key": "started",
+                "state": "OPEN"
+              }
+            }
           }
         ]
       },
@@ -294,7 +350,8 @@
                 "nameWithOwner": "acme/api"
               },
               "state": "CLOSED",
-              "stateReason": "NOT_PLANNED"
+              "stateReason": "NOT_PLANNED",
+              "status": null
             }
           }
         ],
@@ -310,8 +367,8 @@
       "title": "Keep accepting v1 card tokens",
       "url": "https://github.com/acme/api/issues/15",
       "state": "CLOSED",
-      "createdAt": "2026-10-09T15:00:00.000Z",
-      "closedAt": "2026-10-24T15:00:00.000Z",
+      "createdAt": "2026-11-28T15:00:00.000Z",
+      "closedAt": "2026-12-13T15:00:00.000Z",
       "body": "",
       "bodyText": "",
       "repository": {
@@ -327,6 +384,7 @@
       },
       "milestone": null,
       "stateReason": "NOT_PLANNED",
+      "status": null,
       "issueType": {
         "name": "Bug"
       },
@@ -353,7 +411,14 @@
                 "nameWithOwner": "acme/api"
               },
               "state": "OPEN",
-              "stateReason": null
+              "stateReason": null,
+              "status": {
+                "name": "Backlog",
+                "category": {
+                  "key": "backlog",
+                  "state": "OPEN"
+                }
+              }
             }
           }
         ],
@@ -369,8 +434,8 @@
       "title": "Saved cards UI",
       "url": "https://github.com/acme/web/pull/42",
       "pullState": "MERGED",
-      "createdAt": "2026-10-25T15:00:00.000Z",
-      "closedAt": "2026-10-28T15:00:00.000Z",
+      "createdAt": "2026-12-14T15:00:00.000Z",
+      "closedAt": "2026-12-17T15:00:00.000Z",
       "body": "",
       "bodyText": "",
       "repository": {
@@ -396,7 +461,7 @@
       "milestone": {
         "id": "MI_v2",
         "title": "Checkout v2 (web)",
-        "dueOn": "2026-11-08T00:00:00.000Z",
+        "dueOn": "2026-12-28T00:00:00.000Z",
         "state": "OPEN"
       },
       "isDraft": false,
@@ -424,7 +489,14 @@
               "nameWithOwner": "acme/web"
             },
             "state": "CLOSED",
-            "stateReason": "COMPLETED"
+            "stateReason": "COMPLETED",
+            "status": {
+              "name": "Done",
+              "category": {
+                "key": "completed",
+                "state": "CLOSED"
+              }
+            }
           }
         ]
       },
@@ -442,7 +514,7 @@
       "title": "Card form v2",
       "url": "https://github.com/acme/web/pull/45",
       "pullState": "OPEN",
-      "createdAt": "2026-10-27T15:00:00.000Z",
+      "createdAt": "2026-12-16T15:00:00.000Z",
       "closedAt": null,
       "body": "",
       "bodyText": "",
@@ -469,7 +541,7 @@
       "milestone": {
         "id": "MI_v2",
         "title": "Checkout v2 (web)",
-        "dueOn": "2026-11-08T00:00:00.000Z",
+        "dueOn": "2026-12-28T00:00:00.000Z",
         "state": "OPEN"
       },
       "isDraft": true,
@@ -497,7 +569,14 @@
               "nameWithOwner": "acme/web"
             },
             "state": "OPEN",
-            "stateReason": null
+            "stateReason": null,
+            "status": {
+              "name": "In review",
+              "category": {
+                "key": "started",
+                "state": "OPEN"
+              }
+            }
           }
         ]
       },
@@ -515,7 +594,7 @@
       "title": "Card form v2: inline validation",
       "url": "https://github.com/acme/web/pull/47",
       "pullState": "OPEN",
-      "createdAt": "2026-10-28T15:00:00.000Z",
+      "createdAt": "2026-12-17T15:00:00.000Z",
       "closedAt": null,
       "body": "",
       "bodyText": "",
@@ -542,7 +621,7 @@
       "milestone": {
         "id": "MI_v2",
         "title": "Checkout v2 (web)",
-        "dueOn": "2026-11-08T00:00:00.000Z",
+        "dueOn": "2026-12-28T00:00:00.000Z",
         "state": "OPEN"
       },
       "isDraft": false,

@@ -3,6 +3,7 @@ import { siteKindOf, type SiteConfig } from "../config/types";
 import type { GraphNode, StatusCategory } from "../graph/types";
 import { NO_PRIORITY, UNASSIGNED } from "../graph/visible";
 import { combineGitHubQuery } from "./github/query";
+import { DOMINO_GITHUB_STATUS_NAMES } from "./github/toRaw";
 import { lookUpAssignees } from "./assigneeLookup";
 import type { JiraSource } from "./JiraSource";
 import { combineJql } from "./jqlPresets";
@@ -40,12 +41,27 @@ const jqlString = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"
 type Clause = Readonly<{ add: string }> | "none" | null;
 
 /**
+ * How a site searches: JQL, GitHub search, or GitHub search that knows native issue statuses
+ * (`status:`, `no:status`), which github.com has and Enterprise Server may not.
+ */
+export type SearchDialect = "jql" | "github" | "githubStatuses";
+
+export function searchDialectOf(site: Pick<SiteConfig, "kind" | "baseUrl">): SearchDialect {
+  if (siteKindOf(site) !== "github") return "jql";
+  try {
+    return new URL(site.baseUrl).hostname === "github.com" ? "githubStatuses" : "github";
+  } catch {
+    return "github";
+  }
+}
+
+/**
  * What to add to a site's search to find the tickets the filters would put under `value`, matching
  * them exactly. `accounts` gives a Jira site's account ids for assignee names.
  */
-export function valueClause(field: CountField, value: string, isGitHub: boolean, accounts: AssigneeAccounts = {}): Clause {
+export function valueClause(field: CountField, value: string, dialect: SearchDialect, accounts: AssigneeAccounts = {}): Clause {
   // (`accounts` naming a name with no ids: the site was asked, and has nobody by that name.)
-  if (isGitHub) return gitHubClause(field, value);
+  if (dialect !== "jql") return gitHubClause(field, value, dialect === "githubStatuses");
   switch (field) {
     case "category": {
       const id = CATEGORY_ID[value as StatusCategory];
@@ -66,28 +82,49 @@ export function valueClause(field: CountField, value: string, isGitHub: boolean,
   }
 }
 
-/** As Domino reads GitHub (see toRaw.ts): open issues are to do, open pull requests in progress, anything closed done. */
-const GITHUB_CATEGORY: Readonly<Record<string, string | undefined>> = {
-  todo: "is:issue is:open",
-  inprogress: "is:pr is:open",
-  done: "is:closed",
-};
-const GITHUB_STATUS: Readonly<Record<string, string | undefined>> = {
-  Open: "is:issue is:open",
-  Draft: "is:pr is:open draft:true",
-  Merged: "is:pr is:merged",
+/**
+ * As Domino reads GitHub (see toRaw.ts): anything closed is done. An open issue's native status puts
+ * it in to do or in progress by the status's category, and search only takes status names, which
+ * each repository chooses, so those two aren't counted exactly.
+ */
+const GITHUB_CATEGORY: Readonly<Record<string, Clause>> = {
+  todo: null,
+  inprogress: null,
+  done: { add: "is:closed" },
 };
 
-function gitHubClause(field: CountField, value: string): Clause {
+/**
+ * Domino's own statuses that search can find: issues with a native status of that name, plus the
+ * tickets Domino gives it (pull requests, issues without a status). The rest (Open, Closed, In review,
+ * Approved, Needs changes) depend on what search can't say: whether an issue's status has that name,
+ * or a pull request's reviews.
+ */
+const DOMINO_STATUS: Readonly<Record<string, (native: string) => string>> = {
+  Draft: (native) => `(is:pr is:open draft:true) OR (${native})`,
+  "Not planned": (native) => `(${native}) OR (is:issue is:closed no:status reason:"not planned")`,
+  Duplicate: (native) => `(${native}) OR (is:issue is:closed no:status reason:duplicate)`,
+};
+const dominoStatusNames = new Set(DOMINO_GITHUB_STATUS_NAMES.map((n) => n.toLowerCase()));
+
+/**
+ * A status's tickets on GitHub. "Merged" is pull requests' alone. With native statuses, any other name
+ * is an issue's (`status:` matches names in any case, and fails the count on one no repository has).
+ */
+function gitHubStatusClause(value: string, withStatuses: boolean): Clause {
+  if (value === "Merged") return { add: "is:pr is:merged" };
+  if (!withStatuses || !value.trim() || /["\\]/.test(value)) return null;
+  const native = `is:issue status:"${value}"`;
+  if (Object.hasOwn(DOMINO_STATUS, value)) return { add: DOMINO_STATUS[value](native) };
+  // Domino's own name, or one spelled like it: Domino's tickets would count under it too.
+  return dominoStatusNames.has(value.toLowerCase()) ? null : { add: native };
+}
+
+function gitHubClause(field: CountField, value: string, withStatuses: boolean): Clause {
   switch (field) {
-    case "category": {
-      const add = GITHUB_CATEGORY[value];
-      return add === undefined ? "none" : { add };
-    }
-    case "status": {
-      const add = GITHUB_STATUS[value];
-      return add === undefined ? null : { add };
-    }
+    case "category":
+      return Object.hasOwn(GITHUB_CATEGORY, value) ? GITHUB_CATEGORY[value] : "none";
+    case "status":
+      return gitHubStatusClause(value, withStatuses);
     case "type":
       // Issues can carry the organization's own issue types, under any name ("Pull request" too,
       // which `is:pr` would leave out), so no type is exact.
@@ -198,12 +235,13 @@ export async function countValues(
           run,
         )
       : { accounts, unsettled: {} };
-  const kindOf = new Map(sites.map((s) => [s.id, siteKindOf(s)]));
+  const dialectOf = new Map(sites.map((s) => [s.id, searchDialectOf(s)]));
   const clashing = byName.has(field) ? namesClashingInCase(unique) : new Set<string>();
   // Each search's count of each value.
   const perSearch = await Promise.all(
     searches.map(async ({ siteId, query }): Promise<Map<string, number | null>> => {
-      const isGitHub = kindOf.get(siteId) === "github";
+      const dialect = dialectOf.get(siteId) ?? "jql";
+      const isGitHub = dialect !== "jql";
       const count = async (add: string): Promise<number | null> => {
         try {
           return await source.countByJql(siteId, isGitHub ? combineGitHubQuery(query, add) : combineJql(query, add));
@@ -215,7 +253,7 @@ export async function countValues(
       const singles: Candidate[] = [];
       const grouped: Candidate[] = [];
       unique.forEach((value, i) => {
-        const clause = valueClause(field, value, isGitHub, own(ids, siteId));
+        const clause = valueClause(field, value, dialect, own(ids, siteId));
         if (clause === "none") out.set(value, 0);
         // A clash: the sites would count both spellings for each, where the filters show each its own.
         else if (clause === null || clashing.has(value)) out.set(value, null);

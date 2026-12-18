@@ -21,11 +21,19 @@ export type GhLinked = {
   pullState?: "OPEN" | "CLOSED" | "MERGED";
   /** Issues only: why it was closed. */
   stateReason?: "COMPLETED" | "NOT_PLANNED" | "DUPLICATE" | "REOPENED" | null;
+  /**
+   * Issues only: the native status (GitHub's planning status), null when it has none and missing on a
+   * server without them. The category's `key` is `backlog`, `planned`, `started`, `completed`,
+   * `not_planned` or `duplicate`, and GitHub may add more; `state` says whether it's open or closed.
+   */
+  status?: GhIssueStatus | null;
   /** Pull requests only. */
   isDraft?: boolean;
   merged?: boolean;
   repository?: GhRepository;
 };
+
+export type GhIssueStatus = { name?: string; category?: { key?: string; state?: "OPEN" | "CLOSED" } };
 
 export type GhConnection<T> = { nodes?: (T | null)[]; pageInfo?: { hasNextPage?: boolean } };
 

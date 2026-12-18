@@ -14,7 +14,7 @@ import type {
   RawVersion,
 } from "../jiraTypes";
 import { gitHubKey, parseGitHubKey } from "../ticketKey";
-import type { GhConnection, GhLinked, GhNode, GhUser } from "./githubTypes";
+import type { GhConnection, GhIssueStatus, GhLinked, GhNode, GhUser } from "./githubTypes";
 
 const category = {
   todo: { key: "new", name: "To Do" },
@@ -26,6 +26,7 @@ const STATUSES = {
   open: { id: "gh-open", name: "Open", statusCategory: category.todo },
   closed: { id: "gh-closed", name: "Closed", statusCategory: category.done },
   notPlanned: { id: "gh-not-planned", name: "Not planned", statusCategory: category.done },
+  duplicate: { id: "gh-duplicate", name: "Duplicate", statusCategory: category.done },
   draft: { id: "gh-draft", name: "Draft", statusCategory: category.doing },
   inReview: { id: "gh-in-review", name: "In review", statusCategory: category.doing },
   approved: { id: "gh-approved", name: "Approved", statusCategory: category.doing },
@@ -33,8 +34,54 @@ const STATUSES = {
   merged: { id: "gh-merged", name: "Merged", statusCategory: category.done },
 } satisfies Record<string, RawStatus & RawStatusDef>;
 
-/** Every status a GitHub ticket can have, for the status filter (`GET /status` on Jira). */
-export const GITHUB_STATUSES: readonly RawStatusDef[] = Object.values(STATUSES);
+/** The statuses Domino gives tickets itself: pull requests', and issues' without a native status. */
+export const DOMINO_GITHUB_STATUS_NAMES: readonly string[] = Object.values(STATUSES).map((s) => s.name);
+
+/** Where each kind of native issue status goes. An unknown kind goes by whether it closes the issue. */
+const NATIVE_CATEGORY: Readonly<Record<string, (typeof category)[keyof typeof category]>> = {
+  backlog: category.todo,
+  planned: category.todo,
+  started: category.doing,
+  completed: category.done,
+  not_planned: category.done,
+  duplicate: category.done,
+};
+
+/** An issue's native status, or null when it has none (or the server has no statuses). */
+function nativeStatusOf(s: GhIssueStatus | null | undefined): (RawStatus & RawStatusDef) | null {
+  const name = s?.name?.trim();
+  if (!name) return null;
+  const key = s?.category?.key ?? "";
+  const statusCategory = Object.hasOwn(NATIVE_CATEGORY, key)
+    ? NATIVE_CATEGORY[key]
+    : s?.category?.state === "CLOSED"
+      ? category.done
+      : category.todo;
+  // Named, not GitHub's node id: a status means the same across repositories and sites, like a Jira status name.
+  return { id: `gh-status:${name.toLowerCase()}`, name, statusCategory };
+}
+
+/** GitHub's default native statuses, which a repository starts with. */
+const DEFAULT_NATIVE_STATUSES = (
+  [
+    ["Draft", "backlog"],
+    ["Backlog", "backlog"],
+    ["Todo", "planned"],
+    ["In progress", "started"],
+    ["In review", "started"],
+    ["Done", "completed"],
+    ["Not planned", "not_planned"],
+    ["Duplicate", "duplicate"],
+  ] as const
+).flatMap(([name, key]) => nativeStatusOf({ name, category: { key } }) ?? []);
+
+/**
+ * Every status a GitHub ticket can have, for the status filter (`GET /status` on Jira): native issue
+ * statuses, then the ones Domino gives pull requests and issues without one. A name both use is listed once.
+ */
+export const GITHUB_STATUSES: readonly RawStatusDef[] = [...DEFAULT_NATIVE_STATUSES, ...Object.values(STATUSES)].filter(
+  (s, i, all) => all.findIndex((t) => t.name === s.name) === i,
+);
 
 const LINK_TYPES = {
   blocks: { id: "gh-blocks", name: "Blocks", inward: "is blocked by", outward: "blocks" },
@@ -75,8 +122,11 @@ function statusOf(t: GhLinked & Pick<GhNode, "reviewDecision" | "latestOpinionat
     if (t.pullState === "CLOSED") return STATUSES.closed;
     return t.isDraft ? STATUSES.draft : reviewStatusOf(t);
   }
+  const native = nativeStatusOf(t.status);
+  if (native) return native;
   if (t.state !== "CLOSED") return STATUSES.open;
-  return t.stateReason === "NOT_PLANNED" || t.stateReason === "DUPLICATE" ? STATUSES.notPlanned : STATUSES.closed;
+  if (t.stateReason === "DUPLICATE") return STATUSES.duplicate;
+  return t.stateReason === "NOT_PLANNED" ? STATUSES.notPlanned : STATUSES.closed;
 }
 
 /**

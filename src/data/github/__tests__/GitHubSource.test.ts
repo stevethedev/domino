@@ -260,4 +260,12 @@ describe("GitHubSource", () => {
     expect(await source.fetchRemoteLinks("gh", "acme/web#1")).toEqual([]);
     expect(api.calls).toBe(1);
   });
+
+  it("offers GitHub's native issue statuses and Domino's own, each name once", async () => {
+    const statuses = await new GitHubSource(fakeApi(new Map())).fetchStatuses();
+    const names = statuses.map((s) => s.name);
+    expect(names.slice(0, 8)).toEqual(["Draft", "Backlog", "Todo", "In progress", "In review", "Done", "Not planned", "Duplicate"]);
+    expect(names).toEqual(expect.arrayContaining(["Open", "Closed", "Approved", "Needs changes", "Merged"]));
+    expect(new Set(names).size).toBe(names.length);
+  });
 });
