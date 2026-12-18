@@ -49,7 +49,7 @@ export type SearchDialect = "jql" | "github" | "githubStatuses";
 export function searchDialectOf(site: Pick<SiteConfig, "kind" | "baseUrl">): SearchDialect {
   if (siteKindOf(site) !== "github") return "jql";
   try {
-    return new URL(site.baseUrl).hostname.toLowerCase() === "github.com" ? "githubStatuses" : "github";
+    return new URL(site.baseUrl).hostname === "github.com" ? "githubStatuses" : "github";
   } catch {
     return "github";
   }
