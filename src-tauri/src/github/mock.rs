@@ -250,10 +250,13 @@ mod tests {
     async fn evaluates_the_search_subset() {
         let m = GitHubMock::new(HashSet::new()).unwrap();
         let all = m.search(&gh(), "org:acme", None).await.unwrap();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 10);
         assert_eq!(keys(&m.search(&gh(), "repo:acme/api", None).await.unwrap()), ["acme/api#12", "acme/api#15"]);
         assert_eq!(keys(&m.search(&gh(), "org:acme is:pr is:open", None).await.unwrap()), ["acme/web#45", "acme/web#47"]);
-        assert_eq!(keys(&m.search(&gh(), "assignee:@me", None).await.unwrap()), ["acme/web#31", "acme/web#45", "acme/web#47"]);
+        assert_eq!(
+            keys(&m.search(&gh(), "assignee:@me", None).await.unwrap()),
+            ["acme/web#31", "acme/web#33", "acme/web#34", "acme/web#45", "acme/web#47"]
+        );
         assert_eq!(m.search(&gh(), "org:acme -is:issue", Some(1)).await.unwrap().len(), 1);
         let page = m.search_page(&gh(), "org:acme", Some(1)).await.unwrap();
         assert_eq!((page.nodes.len(), page.total), (1, Some(all.len() as u64)), "the total counts past max_results");
@@ -281,7 +284,7 @@ mod tests {
         assert_eq!(find("status:backlog").await, ["acme/api#12"]);
         assert_eq!(find("status:\"In review\"").await, ["acme/web#31"]);
         assert_eq!(find("is:issue no:status").await, ["acme/api#15"]);
-        assert_eq!(find("is:issue has:status").await.len(), 4);
+        assert_eq!(find("is:issue has:status").await.len(), 6);
         assert_eq!(find("reason:\"not planned\"").await, ["acme/api#15"]);
     }
 
