@@ -192,6 +192,7 @@ export function buildGraph({ sites, data }: BuildInput): Graph {
     for (const issue of d.issues) {
       const node = nodeFromIssue(issue, site, ranks);
       const epic = directEpic(issue, site);
+      if (issue.fields.parent) node.parentUid = uidOf(site.id, issue.fields.parent.key);
       if (epic && "viaParent" in epic) pendingEpic.set(node.uid, epic.viaParent);
       else node.epic = epic;
       nodes.set(node.uid, node);
@@ -221,6 +222,8 @@ export function buildGraph({ sites, data }: BuildInput): Graph {
     }
   }
   const resolve = (uid: string): string => canonical.get(uid) ?? uid;
+  // A parent asked for under an old key (a renamed repo) is the ticket loaded under the new one.
+  for (const n of nodes.values()) if (n.parentUid) n.parentUid = resolve(n.parentUid);
   /**
    * A key on a site, resolved like `resolve`, and also when another site on that address loaded the
    * ticket it names (a renamed repo's old key, asked for by the site covering the old name): to the

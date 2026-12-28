@@ -5,6 +5,11 @@ import type { GraphNode } from "../../../graph/types";
 import type { Lane } from "../../../graph/layout";
 import { ticketComparator } from "../../../graph/sort";
 import {
+  foldedSpans,
+  foldStop,
+  type FoldEnd,
+  type TimelineItem,
+  type TimelineRowModel,
   dayAt,
   drawnBar,
   roomAfter,
@@ -56,6 +61,113 @@ describe("layoutRows", () => {
     ]);
     const { items } = layoutRows(nodes, timeline, undefined);
     expect(items.map((i) => (i.kind === "row" ? i.node.uid : i.lane.id))).toEqual(["early", "late", "ghost"]);
+  });
+});
+
+describe("layoutRows with sub-issues", () => {
+  const child = (uid: string, parentUid: string): GraphNode => ({ ...node(uid), parentUid });
+  const uids = (items: readonly TimelineItem[]): string[] => items.map((i) => (i.kind === "row" ? i.node.uid : i.lane.id));
+  const rowOf = (items: readonly TimelineItem[], uid: string): TimelineRowModel => {
+    const r = items.find((i): i is TimelineRowModel => i.kind === "row" && i.node.uid === uid);
+    if (!r) throw new Error(uid);
+    return r;
+  };
+  // p (parent, starts last) holds c2 and c1, and c1 holds g; s is a loose row starting between.
+  const nodes = [node("p"), child("c2", "p"), child("c1", "p"), child("g", "c1"), node("s")];
+  const timeline = new Map([
+    ["p", entry("2026-10-09")],
+    ["c1", entry("2026-10-02")],
+    ["c2", entry("2026-10-03")],
+    ["g", entry("2026-10-01")],
+    ["s", entry("2026-10-05")],
+  ]);
+
+  it("puts each row's children right under it, depth first, siblings by start, a tree by its root's place", () => {
+    const { items } = layoutRows(nodes, timeline, undefined);
+    expect(uids(items)).toEqual(["s", "p", "c1", "g", "c2"]);
+    expect(["s", "p", "c1", "g", "c2"].map((u) => rowOf(items, u).depth)).toEqual([0, 0, 1, 2, 1]);
+    expect(["p", "c1", "g"].map((u) => rowOf(items, u).children)).toEqual([3, 1, 0]);
+    expect(rowOf(items, "p").expanded).toBe(true);
+  });
+
+  it("folds a collapsed parent's rows into its row: hidden at its y, taking no height, skipped by the Tab stop", () => {
+    const { items, height, all } = layoutRows(nodes, timeline, undefined, new Set(), undefined, new Set(["p"]));
+    const p = rowOf(items, "p");
+    expect(p).toMatchObject({ expanded: false, folded: false });
+    for (const u of ["c1", "g", "c2"]) expect(rowOf(items, u)).toMatchObject({ folded: true, foldedInto: "p", y: p.y });
+    expect(height).toBe(2 * ROW_HEIGHT);
+    expect(navOrder(items)).toEqual(["s", "p"]);
+    expect(all).toHaveLength(5); // still counted for the date range
+  });
+
+  it("folds into the outermost collapsed parent when parents inside it are collapsed too", () => {
+    const { items } = layoutRows(nodes, timeline, undefined, new Set(), undefined, new Set(["p", "c1"]));
+    expect(rowOf(items, "g").foldedInto).toBe("p");
+    const inner = layoutRows(nodes, timeline, undefined, new Set(), undefined, new Set(["c1"])).items;
+    expect(rowOf(inner, "g")).toMatchObject({ foldedInto: "c1", folded: true });
+    expect(rowOf(inner, "c2").folded).toBe(false);
+  });
+
+  it("nests only within a lane: a child in another lane, or whose parent isn't shown, sits flat", () => {
+    const laneOf = (n: GraphNode): Lane => ({ id: n.uid === "c2" ? "other" : "main", label: "" });
+    const { items } = layoutRows([...nodes, child("orphan", "gone")], new Map([...timeline, ["orphan", entry("2026-10-04")]]), laneOf);
+    expect(rowOf(items, "c2").depth).toBe(0);
+    expect(rowOf(items, "orphan").depth).toBe(0);
+    expect(rowOf(items, "p").children).toBe(2);
+  });
+
+  it("doesn't nest under an epic lane's own epic: the lane already stands for it", () => {
+    const laneOf = (): Lane => ({ id: "epic:p", label: "P", epicUid: "p" });
+    const { items } = layoutRows(nodes, timeline, laneOf);
+    expect(rowOf(items, "c1").depth).toBe(0);
+    expect(rowOf(items, "g").depth).toBe(1);
+    expect(rowOf(items, "p").children).toBe(0);
+  });
+
+  it("orders siblings by the user's sort, keeping children under their parent", () => {
+    const byKeyDesc = (a: GraphNode, b: GraphNode): number => b.key.localeCompare(a.key);
+    const { items } = layoutRows(nodes, timeline, undefined, new Set(), byKeyDesc);
+    expect(uids(items)).toEqual(["s", "p", "c2", "c1", "g"]);
+  });
+
+  it("keeps rows caught in a parent cycle, as a tree of their own", () => {
+    const { items } = layoutRows(
+      [child("x", "y"), child("y", "x")],
+      new Map([
+        ["x", entry("2026-10-01")],
+        ["y", entry("2026-10-02")],
+      ]),
+      undefined,
+    );
+    expect(uids(items)).toEqual(["x", "y"]);
+    expect(rowOf(items, "y").depth).toBe(1);
+  });
+
+  it("hands focus from a row folded away to the parent it folded into, else to its lane's header", () => {
+    const laneOf = (): Lane => ({ id: "main", label: "" });
+    const parentFolded = layoutRows(nodes, timeline, laneOf, new Set(), undefined, new Set(["p"])).items;
+    expect(foldStop(parentFolded, "g")).toEqual({ id: "p", y: rowOf(parentFolded, "p").y });
+    const laneFolded = layoutRows(nodes, timeline, laneOf, new Set(["main"]), undefined, new Set(["p"])).items;
+    expect(rowOf(laneFolded, "g").foldedInto).toBeUndefined();
+    expect(foldStop(laneFolded, "g")).toEqual({ id: laneStop("main"), y: 0 });
+  });
+
+  it("gives a collapsed parent the envelope of the work folded into it", () => {
+    const work = (start: string, end: string): TimelineEntry => ({
+      projected: { start, end },
+      progress: { state: "not-started", forecast: { start, end } },
+      varianceDays: 0,
+    });
+    const dated = new Map([
+      ["p", work("2026-10-01", "2026-10-02")],
+      ["c1", work("2026-10-03", "2026-10-05")],
+      ["c2", work("2026-10-04", "2026-10-09")],
+      ["g", work("2026-10-02", "2026-10-03")],
+      ["s", work("2026-10-01", "2026-10-02")],
+    ]);
+    const { items } = layoutRows(nodes, dated, undefined, new Set(), undefined, new Set(["p"]));
+    expect(foldedSpans(items)).toEqual(new Map([["p", { start: "2026-10-02", end: "2026-10-09" }]]));
+    expect(foldedSpans(layoutRows(nodes, dated, undefined).items).size).toBe(0);
   });
 });
 
@@ -411,9 +523,9 @@ describe("mergeFoldedArrows", () => {
   });
 
   it("draws one arrow per pair of ends, a folded lane counting as one end", () => {
-    const folded = new Map([
-      ["a1", "lane:A"],
-      ["a2", "lane:A"],
+    const folded = new Map<string, FoldEnd>([
+      ["a1", { lane: "A" }],
+      ["a2", { lane: "A" }],
     ]);
     const kept = mergeFoldedArrows([arrow("1", "a1", "x"), arrow("2", "a2", "x"), arrow("3", "a1", "y"), arrow("4", "z", "x")], folded);
     expect(kept.map((a) => a.edge.id)).toEqual(["1", "3", "4"]);
@@ -430,9 +542,9 @@ describe("mergeFoldedArrows", () => {
     });
     const [merged] = mergeFoldedArrows(
       [flagged("1", "a1", {}), flagged("2", "a2", { inCycle: true, violated: true, dimmed: false })],
-      new Map([
-        ["a1", "lane:A"],
-        ["a2", "lane:A"],
+      new Map<string, FoldEnd>([
+        ["a1", { lane: "A" }],
+        ["a2", { lane: "A" }],
       ]),
     );
     expect(merged).toMatchObject({ inCycle: true, violated: true, critical: false, dimmed: false });
@@ -448,9 +560,9 @@ describe("mergeFoldedArrows", () => {
     });
     const [merged] = mergeFoldedArrows(
       [edge("1", "a1", false), edge("2", "a2", true)],
-      new Map([
-        ["a1", "lane:A"],
-        ["a2", "lane:A"],
+      new Map<string, FoldEnd>([
+        ["a1", { lane: "A" }],
+        ["a2", { lane: "A" }],
       ]),
     );
     expect(merged.edge).toMatchObject({ id: "1", crossSite: true });
@@ -459,13 +571,25 @@ describe("mergeFoldedArrows", () => {
   it("never mistakes one pair of ends for another, whatever the lane names", () => {
     // Lane ids carry display names; joined with a separator, these two pairs would read the same.
     // "lane:p→lane:q" + "row:r" and "lane:p" + "lane:q→row:r" both join to "lane:p→lane:q→row:r".
-    const folded = new Map([
-      ["a", "p→lane:q"],
-      ["b", "p"],
-      ["c", "q→row:r"],
+    const folded = new Map<string, FoldEnd>([
+      ["a", { lane: "p→lane:q" }],
+      ["b", { lane: "p" }],
+      ["c", { lane: "q→row:r" }],
     ]);
     const kept = mergeFoldedArrows([arrow("1", "a", "r"), arrow("2", "b", "c")], folded);
     expect(kept.map((a) => a.edge.id)).toEqual(["1", "2"]);
+  });
+
+  it("treats a row folded into a parent as that parent, dropping arrows between them", () => {
+    const folded = new Map<string, FoldEnd>([
+      ["c1", { row: "p" }],
+      ["c2", { row: "p" }],
+    ]);
+    const kept = mergeFoldedArrows(
+      [arrow("1", "c1", "x"), arrow("2", "c2", "x"), arrow("3", "p", "x"), arrow("4", "c1", "p"), arrow("5", "c1", "c2")],
+      folded,
+    );
+    expect(kept.map((a) => a.edge.id)).toEqual(["1"]);
   });
 
   it("keeps every arrow between unfolded rows", () => {

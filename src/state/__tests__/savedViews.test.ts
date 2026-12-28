@@ -11,6 +11,7 @@ import {
   viewNotice,
   viewSites,
   viewsFile,
+  withParentFolds,
   type SavedView,
 } from "../savedViews";
 import type { SiteConfig } from "../../config/types";
@@ -117,6 +118,23 @@ describe("saved views", () => {
       "views",
     );
     expect(odd.map((v) => v.epicFolds)).toEqual([["acme:CORE-1"], undefined]);
+  });
+
+  it("round-trips parent folds, dropping malformed entries, and leaves them absent for older views", () => {
+    const folded = { ...view("Folded"), parentFolds: ["acme:CORE-2", "gh:acme/web#4"] };
+    expect(parseSavedViews(JSON.parse(JSON.stringify([folded])))).toEqual([folded]);
+    const [odd, old] = defined(parseSavedViews([{ ...view("Odd"), parentFolds: ["acme:CORE-2", 3] }, view("Old")]), "views");
+    expect(odd.parentFolds).toEqual(["acme:CORE-2"]);
+    expect(old).not.toHaveProperty("parentFolds");
+  });
+
+  it("applies parent folds exactly on the view's sites, keeping other sites' folds", () => {
+    const current = ["acme:CORE-1", "partner:PAY-1"];
+    expect(withParentFolds(current, { siteIds: ["acme"], parentFolds: ["acme:CORE-9"] })).toEqual(
+      new Set(["partner:PAY-1", "acme:CORE-9"]),
+    );
+    expect(withParentFolds(current, { siteIds: ["acme"], parentFolds: [] })).toEqual(new Set(["partner:PAY-1"]));
+    expect(withParentFolds(current, { siteIds: ["acme"] })).toEqual(new Set(current));
   });
 
   it("shows every issue for views saved before issue filters existed", () => {

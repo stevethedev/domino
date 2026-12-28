@@ -29,8 +29,10 @@ export type IssueNodeData = {
   onTraverse: (uid: string, move: Move) => boolean;
   /** Set while the focused card's ← (upstream) or → (downstream) would come here. */
   preview?: PreviewKey;
-  /** Set on epic-map summary nodes: activating the card expands the epic instead. */
+  /** Set on folded epic summaries and folded parents: activating the card unfolds it instead. */
   onExpand?: () => void;
+  /** Set on an unfolded parent: how many sub-issues (at any depth) it can fold into its card, and how. */
+  fold?: Readonly<{ subIssues: number; onFold: () => void }>;
   /** Another scope is loading: the card is the previous scope's, out of keyboard reach. */
   stale?: boolean;
   /** Part of a blocking cycle: shown as a badge, not only by the red arrows. */
@@ -160,12 +162,13 @@ const ROLLUP_HIGHLIGHT: Partial<Record<Exclude<Highlight, "none">, string>> = {
 };
 
 export function rollupLabel(n: GraphNode, r: EpicRollup, highlight: Exclude<Highlight, "none"> | null): string {
-  const parts = [`Epic ${n.key}, ${n.summary}`, `${r.members.length} tickets`, `${r.done} done`];
+  const what = r.parent ? `${n.key}, ${n.summary}, sub-issues folded in` : `Epic ${n.key}, ${n.summary}`;
+  const parts = [what, `${r.members.length} ${r.parent ? "sub-issues" : "tickets"}`, `${r.done} done`];
   if (r.blocked) parts.push(`${r.blocked} blocked`);
   if (r.aging) parts.push(`${r.aging} aging`);
   const lit = highlight && ROLLUP_HIGHLIGHT[highlight];
   if (lit) parts.push(lit);
-  return `${parts.join(", ")}. Expands the epic.`;
+  return `${parts.join(", ")}. ${r.parent ? "Shows its sub-issues." : "Expands the epic."}`;
 }
 
 /** Zoomed out, the words (.badge-word) drop, leaving "⟲"; the title keeps them. */
@@ -217,7 +220,7 @@ function RollupBody({
   return (
     <>
       <div className="card-row1">
-        <TypeIcon type="Epic" />
+        <TypeIcon type={r.parent ? node.issueType : "Epic"} />
         <span className="card-key">{node.key}</span>
         <span className={`pill pill-${node.statusCategory}`}>
           {r.done}/{total} done
@@ -415,6 +418,7 @@ export const IssueCard = memo(function IssueCard({ data }: NodeProps<IssueFlowNo
     onTraverse,
     preview,
     onExpand,
+    fold,
     stale,
     tabbable,
     onFocusCard,
@@ -443,6 +447,7 @@ export const IssueCard = memo(function IssueCard({ data }: NodeProps<IssueFlowNo
     highlight === "ready" ? "ready to start" : null,
     aging ? agingDescription(aging) : null,
     change ? `changed: ${CHANGE_LABEL[change]}` : null,
+    fold ? `${fold.subIssues} ${fold.subIssues === 1 ? "sub-issue" : "sub-issues"}; minus folds them into this card` : null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -460,13 +465,18 @@ export const IssueCard = memo(function IssueCard({ data }: NodeProps<IssueFlowNo
       aria-label={
         n.rollup ? `${rollupLabel(n, n.rollup, highlight)}${inCycle ? " Part of a blocking cycle." : ""}` : `${label}. Shows details.`
       }
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
+      aria-keyshortcuts={`ArrowLeft ArrowRight ArrowUp ArrowDown${fold ? " -" : ""}`}
       data-uid={n.uid}
       onClick={activate}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           activate(e);
+          return;
+        }
+        if (fold && e.key === "-" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault();
+          fold.onFold();
           return;
         }
         const move = MOVE_KEYS[e.key];
@@ -527,6 +537,20 @@ export const IssueCard = memo(function IssueCard({ data }: NodeProps<IssueFlowNo
               </>
             )}
             <CappedBadges badges={badges} />
+            {fold && (
+              // Not a button of its own: the card is one (and takes - instead).
+              <span
+                className="card-fold"
+                aria-hidden="true"
+                title={`Fold ${fold.subIssues} ${fold.subIssues === 1 ? "sub-issue" : "sub-issues"} into this card (−)`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fold.onFold();
+                }}
+              >
+                ⊖ {fold.subIssues}
+              </span>
+            )}
           </div>
         </>
       )}

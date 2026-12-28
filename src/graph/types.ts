@@ -31,11 +31,19 @@ export type GraphNode = {
   storyPoints?: number;
   url: string;
   ghost: boolean;
+  /**
+   * The issue's direct parent (a GitHub sub-issue's parent issue, a Jira child's epic or story), loaded
+   * or not. Unknown for ghosts; the legacy Epic Link isn't a parent (it's only `epic`).
+   */
+  parentUid?: string;
   /** The epic this issue rolls up to (an epic points at itself). Unknown for ghosts. */
   epic?: EpicRef;
   /** Jira's numeric issue id, needed to match changelog entries. Unknown for ghosts. */
   jiraId?: string;
-  /** Set on collapsed-epic summary nodes: what the epic's loaded issues look like together. */
+  /**
+   * Set on collapsed-epic summary nodes, and on parents folded over their sub-issues: what the
+   * folded issues look like together.
+   */
   rollup?: EpicRollup;
   /** Calendar days ("YYYY-MM-DD") from Jira fields. */
   dates?: { resolved?: string; due?: string; created?: string };
@@ -62,8 +70,11 @@ export type Priority = Readonly<{ name: string; iconUrl?: string; rank?: number 
 export type EpicRef = { uid: string; key: string; summary?: string; url: string };
 
 export type EpicRollup = {
+  /** The epic, or the folded parent. */
   epicUid: string;
-  /** In-scope member issues (not the epic itself). */
+  /** Set when a parent is folded over its sub-issues (its own card), not an epic into a summary. */
+  parent?: true;
+  /** In-scope member issues (not the epic or parent itself). */
   members: readonly string[];
   done: number;
   blocked: number;

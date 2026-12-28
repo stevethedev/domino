@@ -24,6 +24,12 @@ export type SavedView = {
   mode: ViewMode;
   /** Absent for views saved while not grouped by epic (or before folds were saved): applying leaves folds alone. */
   epicFolds?: EpicFolds;
+  /**
+   * The parents folded over their sub-issues, on the view's sites. Applying folds exactly these on
+   * those sites (other sites' folds are kept); absent for views saved before parent folds existed,
+   * which leave folds alone.
+   */
+  parentFolds?: readonly string[];
 };
 
 export const SAVED_VIEWS_KEY = "domino.savedViews";
@@ -79,6 +85,16 @@ function parseIssueFilters(raw: unknown): IssueFilters {
   };
 }
 
+/**
+ * The folded parents after applying a view's `parentFolds` to `current`: exactly those folded on the
+ * view's sites, other sites' folds kept. Unchanged for a view without parent folds.
+ */
+export function withParentFolds(current: Iterable<string>, v: Pick<SavedView, "siteIds" | "parentFolds">): Set<string> {
+  if (v.parentFolds === undefined) return new Set(current);
+  const onViewSites = (uid: string): boolean => v.siteIds.some((id) => uid.startsWith(`${id}:`));
+  return new Set([...[...current].filter((uid) => !onViewSites(uid)), ...v.parentFolds]);
+}
+
 function parseEpicFolds(raw: unknown, legacyEpicMap: boolean): EpicFolds | undefined {
   if (raw === "all") return "all";
   if (Array.isArray(raw)) return raw.filter(str);
@@ -96,6 +112,7 @@ function parseView(raw: unknown): SavedView | undefined {
   if (!str(v.groupBy) || !isGroupBy(v.groupBy) || !str(v.highlight) || !isHighlight(v.highlight)) return undefined;
   if (!str(r.mode) || !isViewMode(r.mode)) return undefined;
   const epicFolds = parseEpicFolds(r.epicFolds, v.collapseEpics === true);
+  const parentFolds = Array.isArray(r.parentFolds) ? r.parentFolds.filter(str) : undefined;
   return {
     name: r.name.trim(),
     siteIds: r.siteIds.filter(str),
@@ -121,6 +138,7 @@ function parseView(raw: unknown): SavedView | undefined {
     mode: r.mode,
     // Absent stays absent, so views without folds round-trip unchanged.
     ...(epicFolds === undefined ? {} : { epicFolds }),
+    ...(parentFolds === undefined ? {} : { parentFolds }),
   };
 }
 

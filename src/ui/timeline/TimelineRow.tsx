@@ -69,6 +69,23 @@ function describe(node: GraphNode, row: TimelineRowModel, critical: boolean): st
   return `${parts.join(", ")}. Shows details.`;
 }
 
+/** A parent row's sub-issues as read out: how many, and whether they show. */
+function describeChildren(row: TimelineRowModel): string {
+  if (row.children === 0) return "";
+  const n = `${row.children} ${row.children === 1 ? "sub-issue" : "sub-issues"}`;
+  return row.expanded ? ` ${n} shown below; minus hides them.` : ` ${n} hidden; plus shows them.`;
+}
+
+/**
+ * The keys a parent row takes to fold or unfold its sub-issues: - folds, + (or =, its unshifted
+ * key) unfolds. Null for any other key, or a row with no sub-issues.
+ */
+export const parentKey = (key: string, children: number): "fold" | "unfold" | null => {
+  if (children === 0) return null;
+  if (key === "-") return "fold";
+  return key === "+" || key === "=" ? "unfold" : null;
+};
+
 function describeEpic(node: GraphNode, epic: EpicSummary | "empty", critical: boolean): string {
   const onPath = critical ? ", on critical path" : "";
   if (epic === "empty") return `Epic ${node.key}, ${node.summary}, no child tickets in scope${onPath}. Shows details.`;
@@ -85,6 +102,8 @@ function Bar({ span, start, scale, className }: { span: Span; start: Day; scale:
 export const TimelineRow = memo(function TimelineRow({
   row,
   epic,
+  foldedSpan,
+  onExpand,
   rangeStart,
   scale,
   today,
@@ -101,6 +120,10 @@ export const TimelineRow = memo(function TimelineRow({
   row: TimelineRowModel;
   /** Set for epics: a summary over their loaded children, or "empty" when none are loaded. */
   epic?: EpicSummary | "empty";
+  /** Set on a collapsed parent: the envelope of the work folded into it, drawn behind its own bar. */
+  foldedSpan?: Span;
+  /** Shows (true) or hides a parent row's sub-issues. */
+  onExpand: (uid: string, expanded: boolean) => void;
   rangeStart: Day;
   scale: Scale;
   today: Day;
@@ -136,20 +159,20 @@ export const TimelineRow = memo(function TimelineRow({
 
   return (
     <div
-      className={`tl-row status-${node.statusCategory}${node.ghost ? " ghost" : ""}${flags.dimmed ? " dimmed" : ""}${flags.critical ? " critical" : ""}${row.folded ? " folded" : ""}${selected ? " selected" : ""}${flags.preview ? " traverse-target" : ""}`}
-      style={{ top: row.y }}
+      className={`tl-row status-${node.statusCategory}${row.children > 0 ? " parent" : ""}${node.ghost ? " ghost" : ""}${flags.dimmed ? " dimmed" : ""}${flags.critical ? " critical" : ""}${row.folded ? " folded" : ""}${selected ? " selected" : ""}${flags.preview ? " traverse-target" : ""}`}
+      style={{ top: row.y, "--tl-depth": row.depth }}
       role="button"
       aria-expanded={selected}
       aria-controls={selected ? ISSUE_DETAIL_ID : undefined}
       // A folded row (collapsed lane) is only kept for the fold animation: out of reach until shown.
       tabIndex={tabbable && !row.folded && !flags.stale ? 0 : -1}
       aria-hidden={row.folded || undefined}
-      aria-label={
+      aria-label={`${
         epic
           ? describeEpic(node, epic, flags.critical)
           : `${describe(node, row, flags.critical)}${flags.missedReleases ? ` ${missesText(flags.missedReleases)}.` : ""}${flags.aging ? ` ${agingDescription(flags.aging)}.` : ""}`
-      }
-      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown"
+      }${describeChildren(row)}`}
+      aria-keyshortcuts={`ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown${row.children > 0 ? " - +" : ""}`}
       data-tl-uid={node.uid}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey) onOpen(node.url);
@@ -160,6 +183,12 @@ export const TimelineRow = memo(function TimelineRow({
           e.preventDefault();
           if (e.metaKey || e.ctrlKey) onOpen(node.url);
           else onSelect(node.uid);
+          return;
+        }
+        const fold = e.altKey || e.metaKey || e.ctrlKey ? null : parentKey(e.key, row.children);
+        if (fold) {
+          e.preventDefault();
+          onExpand(node.uid, fold === "unfold");
           return;
         }
         // ←/→ follow links; ↑/↓ and the rest move through the timeline's rows and lanes in order.
@@ -185,6 +214,23 @@ export const TimelineRow = memo(function TimelineRow({
       {/* Two lines, like the cards: key and summary on top, status and badges below, so a busy row
           never pushes its badges into the chart or squeezes the summary away. */}
       <div className="tl-label">
+        {row.children > 0 ? (
+          // Not a button of its own: the row is one (Tab stop and all), and takes - and + instead.
+          <span
+            className="tl-fold"
+            aria-hidden="true"
+            data-expanded={row.expanded}
+            title={row.expanded ? "Hide sub-issues (−)" : `Show ${row.children} ${row.children === 1 ? "sub-issue" : "sub-issues"} (+)`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onExpand(node.uid, !row.expanded);
+            }}
+          >
+            <span className="sb-chevron" />
+          </span>
+        ) : (
+          row.depth > 0 && <span className="tl-fold-spacer" aria-hidden="true" />
+        )}
         <TypeIcon type={node.issueType} />
         <div className="tl-label-text">
           <div className="tl-label-title">
@@ -195,6 +241,11 @@ export const TimelineRow = memo(function TimelineRow({
           </div>
           <div className="tl-label-badges">
             <span className={`pill pill-${node.statusCategory}`}>{node.statusName}</span>
+            {!row.expanded && (
+              <span className="tl-fold-count" aria-hidden="true">
+                +{row.children}
+              </span>
+            )}
             <CappedBadges
               badges={[
                 // Set only while the critical-path highlight is on: the badge that answers it comes first.
@@ -236,6 +287,7 @@ export const TimelineRow = memo(function TimelineRow({
         </div>
       ) : (
         <div className="tl-track">
+          {foldedSpan && <Bar span={foldedSpan} start={rangeStart} scale={scale} className="tl-bar tl-folded-span" />}
           {node.ghost ? (
             <span className="tl-ghost-note">Outside scope · dates not loaded</span>
           ) : (

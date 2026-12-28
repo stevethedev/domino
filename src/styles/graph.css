@@ -641,3 +641,19 @@
 .react-flow.resorting .react-flow__node {
   transition: transform var(--duration-base) var(--ease);
 }
+/* An unfolded parent's control for folding its sub-issues into its card. */
+.card-fold {
+  margin-left: auto;
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.card-fold:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}

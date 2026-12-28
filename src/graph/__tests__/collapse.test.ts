@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defined } from "../../lib/guards";
 import type { RawIssue } from "../../data/jiraTypes";
 import { buildGraph } from "../buildGraph";
-import { collapseEpics, summaryUid } from "../collapse";
+import { collapseAll, collapseEpics, collapseParents, shownEdgeId, summaryUid } from "../collapse";
 import { computeInsights, type Insights } from "../insights";
 import type { Graph } from "../types";
 import { BLOCKS, data, issue, link, site } from "./helpers";
@@ -130,5 +130,81 @@ describe("collapseEpics edge cases", () => {
     const g = buildGraph({ sites: [A], data: [data("a", [epic])] });
     const summary = collapseEpics(g, computeInsights(g), everyEpic(g)).graph.nodes[0];
     expect(summary).toMatchObject({ statusCategory: "done", statusName: "Done" });
+  });
+});
+
+describe("collapseParents", () => {
+  const under = (child: RawIssue, parent: RawIssue): RawIssue => {
+    child.fields.parent = { id: parent.id, key: parent.key, fields: { summary: parent.fields.summary, status: parent.fields.status } };
+    return child;
+  };
+  /** Story S {s1 (done) {g}, s2}; s2 blocks X; g blocks X; s1 blocks s2 (inside S). */
+  function stories(): { g: Graph; insights: Insights } {
+    const story = issue("S-1");
+    const s1 = under(issue("S-2", "done"), story);
+    const s2 = under(issue("S-3"), story);
+    const grand = under(issue("S-4"), s1);
+    const x = issue("X-1");
+    link("1", BLOCKS, s2, x);
+    link("2", BLOCKS, grand, x);
+    link("3", BLOCKS, s1, s2);
+    const g = buildGraph({ sites: [A], data: [data("a", [story, s1, s2, grand, x])] });
+    return { g, insights: computeInsights(g) };
+  }
+
+  it("keeps the parent as its own card with a rollup of everything under it, at any depth", () => {
+    const { g, insights } = stories();
+    const c = collapseParents(g, insights, new Set(["a:S-1"]));
+    expect(c.graph.nodes.map((n) => n.uid).sort()).toEqual(["a:S-1", "a:X-1"]);
+    const parent = defined(
+      c.graph.nodes.find((n) => n.uid === "a:S-1"),
+      "parent",
+    );
+    expect(parent.rollup).toMatchObject({ epicUid: "a:S-1", parent: true, members: ["a:S-2", "a:S-3", "a:S-4"], done: 1 });
+    expect(parent.summary).toBe("Summary of S-1");
+    expect(c.shownAs.get("a:S-4")).toBe("a:S-1");
+  });
+
+  it("combines links out of the folded parent and drops those inside it", () => {
+    const { g, insights } = stories();
+    const c = collapseParents(g, insights, new Set(["a:S-1"]));
+    expect(c.graph.edges).toHaveLength(1);
+    expect(c.graph.edges[0]).toMatchObject({ source: "a:S-1", target: "a:X-1", aggregate: { links: 2, open: 2 } });
+  });
+
+  it("folds an inner parent on its own, and into the outer one when both are folded", () => {
+    const { g, insights } = stories();
+    const inner = collapseParents(g, insights, new Set(["a:S-2"]));
+    expect(inner.graph.nodes.map((n) => n.uid).sort()).toEqual(["a:S-1", "a:S-2", "a:S-3", "a:X-1"]);
+    const both = collapseParents(g, insights, new Set(["a:S-1", "a:S-2"]));
+    expect(both.shownAs.get("a:S-4")).toBe("a:S-1");
+    expect(both.graph.nodes.some((n) => n.uid === "a:S-2")).toBe(false);
+  });
+});
+
+describe("collapseAll", () => {
+  it("is null with nothing folded", () => {
+    const { g, insights } = sample();
+    expect(collapseAll(g, insights, new Set(), new Set())).toBeNull();
+  });
+
+  it("folds epics, then parents on what's left, mapping each issue to where it ends up", () => {
+    const { g, insights } = sample();
+    // E-2 folds as an epic; E-1 folds as a parent (its issues are its children).
+    const c = defined(collapseAll(g, insights, new Set(["a:E-2"]), new Set(["a:E-1"])), "collapsed");
+    expect(c.graph.nodes.map((n) => n.uid).sort()).toEqual(["a:E-1", "a:L-1", summaryUid("a:E-2")].sort());
+    expect(c.shownAs.get("a:A-2")).toBe("a:E-1");
+    expect(c.shownAs.get("a:B-1")).toBe(summaryUid("a:E-2"));
+    // E-1 -> E-2 carries both A links (1 open), counted through both folds.
+    const edge = defined(
+      c.graph.edges.find((e) => e.source === "a:E-1" && e.target === summaryUid("a:E-2")),
+      "edge",
+    );
+    expect(edge.aggregate).toEqual({ links: 2, open: 1 });
+    const original = defined(
+      g.edges.find((e) => e.source === "a:A-2" && e.target === "a:B-1"),
+      "original",
+    );
+    expect(shownEdgeId(original, c.shownAs)).toBe(edge.id);
   });
 });

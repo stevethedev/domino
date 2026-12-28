@@ -7,7 +7,8 @@ import { hiddenAssigneeAccounts } from "./data/assigneeLookup";
 import { assigneeAccountsOf } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
-import { collapseEpics, summaryUid } from "./graph/collapse";
+import { collapseAll, summaryUid } from "./graph/collapse";
+import { ancestorsOf } from "./graph/hierarchy";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
 import { myIssues } from "./graph/mine";
@@ -33,6 +34,7 @@ import {
   upsertView,
   viewNotice,
   viewSites,
+  withParentFolds,
   type EpicFolds,
   type SavedView,
 } from "./state/savedViews";
@@ -112,6 +114,12 @@ const MAX_COLLAPSED_LANES = 200;
 const parseLaneIds = (raw: unknown): string[] | undefined =>
   Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string").slice(-MAX_COLLAPSED_LANES) : undefined;
 
+const COLLAPSED_PARENTS_KEY = "domino.collapsedParents";
+/** Remembered folded parents (both views); capped like collapsed lanes. */
+const MAX_COLLAPSED_PARENTS = 200;
+const parseParentUids = (raw: unknown): string[] | undefined =>
+  Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string").slice(-MAX_COLLAPSED_PARENTS) : undefined;
+
 /** `g` / `t` switch between Graph and Timeline when focus isn't somewhere you type. */
 function useViewHotkeys(setViewMode: (m: ViewMode) => void): void {
   useEffect(() => {
@@ -176,6 +184,15 @@ function Shell(): ReactElement {
   const setCollapsedLanes = (next: ReadonlySet<string>): void => {
     setCollapsedLaneIds([...next].slice(-MAX_COLLAPSED_LANES));
   };
+  // Parents folded over their sub-issues: one set for both views (a folded row is a folded card).
+  const [collapsedParentUids, setCollapsedParentUids] = usePersistentState(COLLAPSED_PARENTS_KEY, parseParentUids, []);
+  const collapsedParents = useMemo<ReadonlySet<string>>(() => new Set(collapsedParentUids), [collapsedParentUids]);
+  const setCollapsedParents = useCallback(
+    (next: ReadonlySet<string>): void => {
+      setCollapsedParentUids([...next].slice(-MAX_COLLAPSED_PARENTS));
+    },
+    [setCollapsedParentUids],
+  );
   const [refreshMinutes, setRefreshMinutes] = usePersistentState(REFRESH_MINUTES_KEY, parseRefreshMinutes, DEFAULT_REFRESH_MINUTES);
   // Paced from the last attempt too: after a failed update the next one isn't due right away.
   const { lastUpdated, lastAttempt } = domino.background;
@@ -253,6 +270,7 @@ function Shell(): ReactElement {
   const [savedViews, setSavedViews] = usePersistentState<SavedView[]>(SAVED_VIEWS_KEY, parseSavedViews, []);
   const currentView = (name: string): SavedView => {
     const epicFolds = currentEpicFolds();
+    const onSites = (uid: string): boolean => domino.selected.some((id) => uid.startsWith(`${id}:`));
     return {
       name,
       siteIds: domino.selected,
@@ -261,10 +279,12 @@ function Shell(): ReactElement {
       view,
       mode: viewMode,
       ...(epicFolds === undefined ? {} : { epicFolds }),
+      parentFolds: [...collapsedParents].filter(onSites),
     };
   };
   const applyView = (v: SavedView): void => {
     applyEpicFolds(v);
+    setCollapsedParents(withParentFolds(collapsedParents, v));
     // A view shared by someone with other sites: use the sites this config has, keep the current
     // selection (and scope) when it has none of them, and say what couldn't be applied.
     const sites = viewSites(v, config?.sites ?? []);
@@ -463,16 +483,27 @@ function Shell(): ReactElement {
       clearTimeout(timer);
     };
   }, [pendingFocus]);
-  /** In the Graph, an issue inside a folded epic is revealed by unfolding that epic first. */
+  /** The folded parents an issue is hidden inside (in either view), nearest first. */
+  const foldedAncestors = (uid: string): string[] =>
+    ancestorsOf(uid, (u) => nodesByUid.get(u)?.parentUid).filter((a) => collapsedParents.has(a));
+  /** Unfolds the parents hiding `uid`, if any; true when there were some. */
+  const unfoldParentsOf = (uid: string): boolean => {
+    const hiding = foldedAncestors(uid);
+    if (hiding.length === 0) return false;
+    setCollapsedParents(new Set([...collapsedParents].filter((p) => !hiding.includes(p))));
+    return true;
+  };
+  /** In the Graph, an issue inside a folded epic or parent is revealed by unfolding those first. */
   const focusInGraph = (uid: string, moveFocus = true, follow = false): void => {
     // A ghost epic with loaded children is drawn as its summary while folded.
     const isFoldedGhostEpic = foldedEpics.has(uid) && nodesByUid.get(uid)?.ghost && graph.nodes.some((n) => n.epic?.uid === uid);
     if (isFoldedGhostEpic) return void focusGraphNode(summaryUid(uid), moveFocus, follow);
     const epicUid = nodesByUid.get(uid)?.epic?.uid;
-    const hidden = !nodesByUid.get(uid)?.ghost && epicUid && foldedEpics.has(epicUid);
-    if (!hidden) return void focusGraphNode(uid, moveFocus, follow);
-    if (epicUid === uid) return void focusGraphNode(summaryUid(epicUid), moveFocus, follow);
-    toggleEpic(epicUid);
+    const inEpic = !nodesByUid.get(uid)?.ghost && epicUid && foldedEpics.has(epicUid);
+    if (inEpic && epicUid === uid) return void focusGraphNode(summaryUid(epicUid), moveFocus, follow);
+    const inParent = unfoldParentsOf(uid);
+    if (!inEpic && !inParent) return void focusGraphNode(uid, moveFocus, follow);
+    if (inEpic) toggleEpic(epicUid);
     // Once the re-layout draws the issue, in whichever view drew it.
     focusWhenDrawn([uid], () => {
       latestFocusInView.current(uid, moveFocus, follow);
@@ -482,10 +513,14 @@ function Shell(): ReactElement {
   const focusInTimeline = (uid: string, moveFocus = true, follow = false): void => {
     const node = nodesByUid.get(uid);
     const laneId = node ? lanesFor(view.groupBy, insights)?.(node).id : undefined;
-    if (!laneId || !collapsedLanes.has(laneId)) return void focusTimelineRow(uid, moveFocus, follow);
-    const next = new Set(collapsedLanes);
-    next.delete(laneId);
-    setCollapsedLanes(next);
+    const inLane = laneId !== undefined && collapsedLanes.has(laneId);
+    const inParent = unfoldParentsOf(uid);
+    if (!inLane && !inParent) return void focusTimelineRow(uid, moveFocus, follow);
+    if (inLane) {
+      const next = new Set(collapsedLanes);
+      next.delete(laneId);
+      setCollapsedLanes(next);
+    }
     // The lane's rows slide out of its header for FOLD_MS; scroll once the target has landed,
     // or the smooth scroll would aim at where the row was mid-animation.
     const settleMs = prefersReducedMotion() ? 0 : FOLD_MS;
@@ -567,8 +602,8 @@ function Shell(): ReactElement {
   // How many links "Hide implied links" removes from what's drawn (counted even while it's off),
   // on the graph actually drawn: folded epics have their own, combined links.
   const drawnGraph = useMemo(
-    () => (viewMode === "graph" && foldedEpics.size > 0 ? collapseEpics(graph, insights, foldedEpics).graph : graph),
-    [viewMode, foldedEpics, graph, insights],
+    () => (viewMode === "graph" ? (collapseAll(graph, insights, foldedEpics, collapsedParents)?.graph ?? graph) : graph),
+    [viewMode, foldedEpics, collapsedParents, graph, insights],
   );
   /**
    * The issues actually on screen in this view: as drawn (folded epics included), with a folded
@@ -926,6 +961,8 @@ function Shell(): ReactElement {
                   showSiteBadges={domino.loadedSiteCount > 1}
                   foldedEpics={foldedEpics}
                   onToggleEpic={toggleEpic}
+                  foldedParents={collapsedParents}
+                  onFoldedParents={setCollapsedParents}
                   selectedUid={selectedUid}
                   onSelect={selectIssue}
                   onTraverse={onTraverse}
@@ -948,6 +985,8 @@ function Shell(): ReactElement {
                     onOpen={openExternal}
                     collapsedLanes={collapsedLanes}
                     onCollapsedLanes={setCollapsedLanes}
+                    collapsedParents={collapsedParents}
+                    onCollapsedParents={setCollapsedParents}
                     selectedUid={selectedUid}
                     onSelect={selectIssue}
                     onTraverse={onTraverse}

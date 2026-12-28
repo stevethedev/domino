@@ -28,7 +28,9 @@ import {
   isLate,
   LABEL_WIDTH,
   LANE_HEIGHT,
-  laneContaining,
+  foldedSpans,
+  foldStop,
+  type FoldEnd,
   laneStop,
   layoutRows,
   navOrder,
@@ -74,6 +76,8 @@ export function Timeline({
   onOpen,
   collapsedLanes,
   onCollapsedLanes,
+  collapsedParents,
+  onCollapsedParents,
   selectedUid,
   onSelect,
   onTraverse,
@@ -94,6 +98,9 @@ export function Timeline({
   /** Lane ids folded to their header (per viewer; ids are unique across grouping modes). */
   collapsedLanes: ReadonlySet<string>;
   onCollapsedLanes: (next: ReadonlySet<string>) => void;
+  /** Parents whose sub-issues are folded into their row (shared with the Graph's folded cards). */
+  collapsedParents: ReadonlySet<string>;
+  onCollapsedParents: (next: ReadonlySet<string>) => void;
   /** The issue open in the details panel, if any. */
   selectedUid: string | null;
   onSelect: (uid: string) => void;
@@ -135,9 +142,10 @@ export function Timeline({
 
   const { nodes, edges } = useMemo(() => visibleSubgraph(graph, filters), [graph, filters]);
   const { items, height, all } = useMemo(
-    () => layoutRows(nodes, placed, lanesFor(view.groupBy, insights), collapsedLanes, order ?? undefined),
-    [nodes, placed, view.groupBy, insights, collapsedLanes, order],
+    () => layoutRows(nodes, placed, lanesFor(view.groupBy, insights), collapsedLanes, order ?? undefined, collapsedParents),
+    [nodes, placed, view.groupBy, insights, collapsedLanes, order, collapsedParents],
   );
+  const parentSpans = useMemo(() => foldedSpans(items), [items]);
   const lanes = items.filter((i) => i.kind === "lane");
   // One Tab stop for the whole timeline (see tabStopOf): ↑ ↓ Home End PgUp PgDn move it through
   // the lane headers and rows in screen order (navOrder).
@@ -163,13 +171,14 @@ export function Timeline({
     if (target !== id) focusTimelineItem(target, ys[next]);
     return true;
   }, []);
-  // A focused row folded away (Collapse all, say) hands focus to its lane's header, not the page.
+  // A focused row folded away (Collapse all, say) hands focus to the parent row it folded into, or
+  // its lane's header, not the page.
   useEffect(() => {
     const uid = document.activeElement?.getAttribute("data-tl-uid");
     if (!uid || stops.includes(uid)) return;
-    // To where its header ends up: several lanes may be sliding at once (Collapse all).
-    const lane = laneContaining(items, uid);
-    if (lane) focusTimelineItem(laneStop(lane.id), lane.y);
+    // To where that ends up: several lanes may be sliding at once (Collapse all).
+    const stop = foldStop(items, uid);
+    if (stop) focusTimelineItem(stop.id, stop.y);
   }, [items, stops]);
   // Rows slide whenever they move (lane folds, sort changes, refreshed data), but arrows jump to
   // their final positions: hide the arrows until the rows land. A layout effect, so arrows never
@@ -196,6 +205,15 @@ export function Timeline({
       clearTimeout(timer);
     };
   }, [moves]);
+  const setParentExpanded = useCallback(
+    (uid: string, expanded: boolean): void => {
+      const next = new Set(collapsedParents);
+      if (expanded) next.delete(uid);
+      else next.add(uid);
+      if (next.size !== collapsedParents.size) onCollapsedParents(next);
+    },
+    [collapsedParents, onCollapsedParents],
+  );
   const toggleLane = (id: string): void => {
     const next = new Set(collapsedLanes);
     if (!next.delete(id)) next.add(id);
@@ -258,7 +276,10 @@ export function Timeline({
   // A folded issue's arrows attach to its lane's header line (folded rows sit at the lane's y), so
   // links into and out of a folded lane stay drawn. Arrows within one folded lane are dropped.
   const anchored = items.filter((i): i is TimelineRowModel => i.kind === "row");
-  const rowY = new Map(anchored.map((r) => [r.node.uid, r.folded ? r.y + (LANE_HEIGHT - ROW_HEIGHT) / 2 : r.y]));
+  // Rows in a folded lane sit on its header's line; rows folded into a parent sit on the parent's row.
+  const rowY = new Map(
+    anchored.map((r) => [r.node.uid, r.folded && r.foldedInto === undefined ? r.y + (LANE_HEIGHT - ROW_HEIGHT) / 2 : r.y]),
+  );
   const rowByUid = new Map(anchored.map((r) => [r.node.uid, r]));
   const laneOfRow = new Map<string, string>();
   let laneId = "";
@@ -273,7 +294,6 @@ export function Timeline({
     .flatMap((e) => {
       const [source, target] = [rowByUid.get(e.source), rowByUid.get(e.target)];
       if (!source || !target) return [];
-      if (source.folded && target.folded && laneOfRow.get(e.source) === laneOfRow.get(e.target)) return []; // both inside one folded lane
       const [from, to] = [drawn(source), drawn(target)];
       if (from.positionless && to.positionless) return []; // nothing real to connect
       const ghostEnd = from.positionless ? "blocker" : to.positionless ? "blocked" : null;
@@ -289,11 +309,14 @@ export function Timeline({
         },
       ];
     });
-  // Folded rows share their lane's line: arrows that now share both ends draw once.
-  const foldedLane = new Map(
-    items.flatMap((i) => (i.kind === "row" && i.folded ? [[i.node.uid, laneOfRow.get(i.node.uid) ?? ""] as const] : [])),
+  // Folded rows share their lane's line or their parent's row: arrows that now share both ends draw
+  // once, and those inside one fold not at all.
+  const foldedEnds = new Map(
+    anchored.flatMap((i): [string, FoldEnd][] =>
+      !i.folded ? [] : [[i.node.uid, i.foldedInto === undefined ? { lane: laneOfRow.get(i.node.uid) ?? "" } : { row: i.foldedInto }]],
+    ),
   );
-  const arrows = mergeFoldedArrows(allArrows, foldedLane);
+  const arrows = mergeFoldedArrows(allArrows, foldedEnds);
 
   const late = all.filter(isLate).length;
   // A new scope opens on today (a quarter of the way in), not on its oldest work; a new scale
@@ -581,6 +604,8 @@ export function Timeline({
                       key={item.node.uid}
                       row={item}
                       epic={isEpicNode(item.node) ? (epics.get(item.node.uid) ?? "empty") : undefined}
+                      foldedSpan={parentSpans.get(item.node.uid)}
+                      onExpand={setParentExpanded}
                       rangeStart={range.start}
                       scale={settings.scale}
                       today={today}
