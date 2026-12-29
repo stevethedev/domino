@@ -134,8 +134,7 @@ export function layoutRows(
     for (const { row, depth, children, ancestors } of tree) {
       const { node, entry } = row;
       const expanded = children === 0 || !collapsedParents.has(node.uid);
-      // The outermost collapsed parent wins: it's the one still drawn.
-      const foldedInto = isCollapsed ? undefined : [...ancestors].reverse().find((a) => collapsedParents.has(a));
+      const foldedInto = isCollapsed ? undefined : outermostCollapsed(ancestors, collapsedParents);
       const rowTop = isCollapsed ? y - LANE_HEIGHT : foldedInto !== undefined ? getOrThrow(rowY, foldedInto) : y;
       rowY.set(node.uid, rowTop);
       items.push({
@@ -154,6 +153,10 @@ export function layoutRows(
   }
   return { items, height: y, all: ordered.flatMap((l) => l.rows) };
 }
+
+/** The farthest of `ancestors` (nearest first) that's collapsed: the parent row still drawn for what it folds. */
+const outermostCollapsed = (ancestors: readonly string[], collapsed: ReadonlySet<string>): string | undefined =>
+  ancestors.filter((a) => collapsed.has(a)).at(-1);
 
 /** A row in tree order: how deep it nests, how many rows nest under it, and its parents in the lane (nearest first). */
 type TreeRow<R> = Readonly<{ row: R; depth: number; children: number; ancestors: readonly string[] }>;
@@ -206,7 +209,7 @@ export function foldedRows(
   }
   for (const { lane, rows } of lanes.values()) {
     for (const { row, ancestors } of treeOrder(rows, lane.epicUid)) {
-      const into = [...ancestors].reverse().find((a) => collapsedParents.has(a));
+      const into = outermostCollapsed(ancestors, collapsedParents);
       if (into !== undefined) out.set(row.node.uid, into);
     }
   }

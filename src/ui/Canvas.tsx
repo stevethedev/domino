@@ -341,7 +341,7 @@ export function Canvas({
     const nodes = new Set([...e.nodes].map((u) => collapsed.shownAs.get(u) ?? u));
     const edges = new Set([...e.edges].flatMap((id) => collapsed.edgeShownAs.get(id) ?? []));
     return { nodes, edges };
-  }, [view.highlight, view.highlightScope, insights, collapsed, loaded.edges]);
+  }, [view.highlight, view.highlightScope, insights, collapsed]);
   const chain = useMemo(() => (hovered ? blockingChain(graph, hovered) : null), [graph, hovered]);
   const byUid = useMemo(() => new Map(graph.nodes.map((n) => [n.uid, n])), [graph]);
   const cycleNodes = useMemo(() => new Set(graph.cycles.flat()), [graph]);

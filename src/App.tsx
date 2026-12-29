@@ -33,6 +33,7 @@ import {
   SAVED_VIEWS_KEY,
   upsertView,
   viewNotice,
+  uidOnSites,
   viewSites,
   withParentFolds,
   type EpicFolds,
@@ -270,7 +271,6 @@ function Shell(): ReactElement {
   const [savedViews, setSavedViews] = usePersistentState<SavedView[]>(SAVED_VIEWS_KEY, parseSavedViews, []);
   const currentView = (name: string): SavedView => {
     const epicFolds = currentEpicFolds();
-    const onSites = (uid: string): boolean => domino.selected.some((id) => uid.startsWith(`${id}:`));
     return {
       name,
       siteIds: domino.selected,
@@ -279,12 +279,12 @@ function Shell(): ReactElement {
       view,
       mode: viewMode,
       ...(epicFolds === undefined ? {} : { epicFolds }),
-      parentFolds: [...collapsedParents].filter(onSites),
+      parentFolds: [...collapsedParents].filter((uid) => uidOnSites(uid, domino.selected)),
     };
   };
   const applyView = (v: SavedView): void => {
     applyEpicFolds(v);
-    setCollapsedParents(withParentFolds(collapsedParents, v));
+    if (v.parentFolds) setCollapsedParents(withParentFolds(collapsedParents, v));
     // A view shared by someone with other sites: use the sites this config has, keep the current
     // selection (and scope) when it has none of them, and say what couldn't be applied.
     const sites = viewSites(v, config?.sites ?? []);

@@ -79,8 +79,10 @@ export function outermostFolded(nodes: readonly Parented[], collapsed: ReadonlyS
   if (collapsed.size === 0) return out;
   const parent = acyclicParents(nodes);
   for (const n of nodes) {
-    const folded = ancestorsOf(n.uid, (u) => parent.get(u)).filter((a) => collapsed.has(a));
-    if (folded.length) out.set(n.uid, folded[folded.length - 1]);
+    const outermost = ancestorsOf(n.uid, (u) => parent.get(u))
+      .filter((a) => collapsed.has(a))
+      .at(-1);
+    if (outermost !== undefined) out.set(n.uid, outermost);
   }
   return out;
 }

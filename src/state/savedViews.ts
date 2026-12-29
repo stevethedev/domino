@@ -91,9 +91,11 @@ function parseIssueFilters(raw: unknown): IssueFilters {
  */
 export function withParentFolds(current: Iterable<string>, v: Pick<SavedView, "siteIds" | "parentFolds">): Set<string> {
   if (v.parentFolds === undefined) return new Set(current);
-  const onViewSites = (uid: string): boolean => v.siteIds.some((id) => uid.startsWith(`${id}:`));
-  return new Set([...[...current].filter((uid) => !onViewSites(uid)), ...v.parentFolds]);
+  return new Set([...[...current].filter((uid) => !uidOnSites(uid, v.siteIds)), ...v.parentFolds]);
 }
+
+/** Whether a ticket uid (`siteId:key`) belongs to one of `siteIds`. */
+export const uidOnSites = (uid: string, siteIds: readonly string[]): boolean => siteIds.some((id) => uid.startsWith(`${id}:`));
 
 function parseEpicFolds(raw: unknown, legacyEpicMap: boolean): EpicFolds | undefined {
   if (raw === "all") return "all";
