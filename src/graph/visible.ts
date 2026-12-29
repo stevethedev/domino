@@ -37,11 +37,11 @@ export const hasIssueFilters = (f: IssueFilters): boolean =>
 
 /**
  * Whether an issue passes the issue filters. Epic-map summary cards always do (they stand for many
- * issues). Ghosts have no loaded assignee and often no priority, so only status and type apply to
+ * issues); a parent folded over its sub-issues is still its own ticket, so it's filtered as one. Ghosts have no loaded assignee and often no priority, so only status and type apply to
  * them (the assignee and priority menus list only loaded issues' values).
  */
 export function passesIssueFilters(n: GraphNode, f: IssueFilters): boolean {
-  if (n.rollup) return true;
+  if (n.rollup && !n.rollup.parent) return true;
   if (f.hiddenCategories.includes(n.statusCategory) || f.hiddenStatuses.includes(n.statusName) || f.hiddenTypes.includes(n.issueType))
     return false;
   if (n.ghost) return true;

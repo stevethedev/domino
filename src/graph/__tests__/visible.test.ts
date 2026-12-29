@@ -63,6 +63,14 @@ describe("visibleSubgraph with issue filters", () => {
     expect(ghost && passesIssueFilters(ghost, { ...NO_ISSUE_FILTERS, hiddenAssignees: [UNASSIGNED] })).toBe(true);
     expect(ghost && passesIssueFilters(ghost, { ...NO_ISSUE_FILTERS, hiddenPriorities: [NO_PRIORITY] })).toBe(true);
   });
+
+  it("filters a folded parent by its own fields, but never an epic-map summary card", () => {
+    const parent = graph.nodes[0];
+    const rollup = { epicUid: parent.uid, members: [], done: 0, blocked: 0, aging: 0 };
+    const hideType = { ...NO_ISSUE_FILTERS, hiddenTypes: [parent.issueType] };
+    expect(passesIssueFilters({ ...parent, rollup: { ...rollup, parent: true } }, hideType)).toBe(false);
+    expect(passesIssueFilters({ ...parent, rollup }, hideType)).toBe(true);
+  });
 });
 
 describe("implied links (transitive reduction of drawn blocking links)", () => {
