@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defined } from "../../lib/guards";
 import type { RawIssue } from "../../data/jiraTypes";
 import { buildGraph } from "../buildGraph";
-import { collapseAll, collapseEpics, collapseParents, shownEdgeId, summaryUid } from "../collapse";
+import { collapseAll, collapseEpics, collapseParents, summaryUid } from "../collapse";
 import { computeInsights, type Insights } from "../insights";
 import type { Graph } from "../types";
 import { BLOCKS, data, issue, link, site } from "./helpers";
@@ -172,6 +172,28 @@ describe("collapseParents", () => {
     expect(c.graph.edges[0]).toMatchObject({ source: "a:S-1", target: "a:X-1", aggregate: { links: 2, open: 2 } });
   });
 
+  it("draws one edge for a parent's own link and its sub-issues' links to the same issue, counting them all", () => {
+    const { g, insights } = stories();
+    const story = defined(
+      g.nodes.find((n) => n.uid === "a:S-1"),
+      "story",
+    );
+    // S-1 blocks X-1 itself too.
+    const own = { ...defined(g.edges[0], "edge"), id: "own", source: story.uid, target: "a:X-1", linkId: "own" };
+    const withOwn: Graph = { ...g, edges: [...g.edges, own] };
+    const c = collapseParents(withOwn, insights, new Set(["a:S-1"]));
+    expect(c.graph.edges).toHaveLength(1);
+    expect(c.graph.edges[0].aggregate).toEqual({ links: 3, open: 3 });
+    expect(c.edgeShownAs.get("own")).toBe(c.graph.edges[0].id);
+    for (const e of withOwn.edges.filter((x) => x.target === "a:X-1")) expect(c.edgeShownAs.get(e.id)).toBe(c.graph.edges[0].id);
+    // The link inside the folded parent isn't drawn.
+    const inside = defined(
+      withOwn.edges.find((e) => e.source === "a:S-2" && e.target === "a:S-3"),
+      "inside",
+    );
+    expect(c.edgeShownAs.has(inside.id)).toBe(false);
+  });
+
   it("folds an inner parent on its own, and into the outer one when both are folded", () => {
     const { g, insights } = stories();
     const inner = collapseParents(g, insights, new Set(["a:S-2"]));
@@ -205,6 +227,6 @@ describe("collapseAll", () => {
       g.edges.find((e) => e.source === "a:A-2" && e.target === "a:B-1"),
       "original",
     );
-    expect(shownEdgeId(original, c.shownAs)).toBe(edge.id);
+    expect(c.edgeShownAs.get(original.id)).toBe(edge.id);
   });
 });

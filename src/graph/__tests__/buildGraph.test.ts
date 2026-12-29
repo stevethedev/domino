@@ -416,6 +416,14 @@ describe("several sites on one address", () => {
     expect(g.edges).toMatchObject([{ source: "work:acme/web#1", target: "hedge:hedge-lang/hedge#7", crossSite: true }]);
   });
 
+  it("finds a parent on the site that covers it, as a link would", () => {
+    const parent = issue("hedge-lang/hedge#7");
+    const child = issue("acme/web#1");
+    child.fields.parent = { id: parent.key, key: parent.key, fields: { summary: parent.fields.summary } };
+    const g = buildGraph({ sites: [WORK, HEDGE], data: [data("work", [child]), data("hedge", [parent])] });
+    expect(g.nodes.find((n) => n.key === "acme/web#1")?.parentUid).toBe("hedge:hedge-lang/hedge#7");
+  });
+
   it("draws a Jira link seen from two project sites on one instance once", () => {
     const CORE: SiteConfig = { ...A, id: "core", baseJql: "project = CORE" };
     const WEB: SiteConfig = { ...A, id: "web", baseJql: "project = WEB" };

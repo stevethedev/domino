@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { fmtDay } from "../../format";
 import type { TimelineEntry } from "../../../graph/schedule";
-import type { GraphNode } from "../../../graph/types";
+import type { GraphEdge, GraphNode } from "../../../graph/types";
 import type { Lane } from "../../../graph/layout";
 import { ticketComparator } from "../../../graph/sort";
 import {
+  foldedRows,
   foldedSpans,
+  withFoldedEnds,
   foldStop,
   type FoldEnd,
   type TimelineItem,
@@ -168,6 +170,61 @@ describe("layoutRows with sub-issues", () => {
     const { items } = layoutRows(nodes, dated, undefined, new Set(), undefined, new Set(["p"]));
     expect(foldedSpans(items)).toEqual(new Map([["p", { start: "2026-10-02", end: "2026-10-09" }]]));
     expect(foldedSpans(layoutRows(nodes, dated, undefined).items).size).toBe(0);
+  });
+});
+
+describe("foldedRows", () => {
+  const child = (uid: string, parentUid: string): GraphNode => ({ ...node(uid), parentUid });
+  const nodes = [node("p"), child("c", "p"), child("g", "c"), child("far", "p")];
+
+  it("maps each row a collapsed parent hides to the outermost one, as the timeline folds them", () => {
+    expect(foldedRows(nodes, undefined, new Set(["p", "c"]))).toEqual(
+      new Map([
+        ["c", "p"],
+        ["g", "p"],
+        ["far", "p"],
+      ]),
+    );
+    expect(foldedRows(nodes, undefined, new Set())).toEqual(new Map());
+  });
+
+  it("folds only within a lane, and never into an epic lane's own epic", () => {
+    const byLane = (n: GraphNode): Lane => ({ id: n.uid === "far" ? "other" : "main", label: "" });
+    expect(foldedRows(nodes, byLane, new Set(["p"]))).toEqual(
+      new Map([
+        ["c", "p"],
+        ["g", "p"],
+      ]),
+    );
+    const epicLane = (): Lane => ({ id: "epic:p", label: "P", epicUid: "p" });
+    expect(foldedRows(nodes, epicLane, new Set(["p", "c"]))).toEqual(new Map([["g", "c"]]));
+  });
+});
+
+describe("withFoldedEnds", () => {
+  const edge = (id: string, source: string, target: string): GraphEdge => ({
+    id,
+    source,
+    target,
+    kind: "blocks",
+    linkType: "blocks",
+    linkId: id,
+    crossSite: false,
+  });
+
+  it("adds each link again from the parent its folded end shows as, keeping the original to reach the hidden row", () => {
+    const out = withFoldedEnds([edge("1", "c", "x"), edge("2", "y", "c"), edge("3", "a", "b")], new Map([["c", "p"]]));
+    expect(out.map((e) => [e.source, e.target])).toEqual([
+      ["c", "x"],
+      ["y", "c"],
+      ["a", "b"],
+      ["p", "x"],
+      ["y", "p"],
+    ]);
+  });
+
+  it("adds no link between a parent and a row folded into it", () => {
+    expect(withFoldedEnds([edge("1", "c", "p")], new Map([["c", "p"]]))).toHaveLength(1);
   });
 });
 

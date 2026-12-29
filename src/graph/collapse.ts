@@ -8,8 +8,10 @@ export const summaryUid = (epicUid: string): string => `epic-summary:${epicUid}`
 
 export type CollapsedGraph = {
   graph: Graph;
-  /** Original issue uid -> the node it is shown as (itself, or its epic's summary). */
+  /** Original issue uid -> the node it is shown as (itself, its epic's summary, or its folded parent). */
   shownAs: ReadonlyMap<string, string>;
+  /** Original edge id -> the edge it is drawn as (itself, or a combined one); absent when it's inside one node. */
+  edgeShownAs: ReadonlyMap<string, string>;
 };
 
 function rollupCategory(members: readonly GraphNode[]): StatusCategory {
@@ -78,45 +80,57 @@ export function collapseEpics(graph: Graph, insights: Insights, collapsed: Reado
   });
 
   const nodes = [...graph.nodes.filter((n) => shownAs.get(n.uid) === n.uid), ...summaries];
-  return { graph: foldEdges(graph, nodes, shownAs), shownAs };
+  return { ...foldEdges(graph, nodes, shownAs), shownAs };
 }
 
 /**
  * The graph of `nodes` (what's drawn once folded), with `graph`'s links redrawn between the nodes
- * their ends are shown as: links between different nodes combine into one edge per direction and
- * kind, counting the links and how many are still open (blocker not Done); links inside one node
- * disappear. Cycles are recomputed on the result.
+ * their ends are shown as. Links that now share both ends and a kind, at least one of them moved
+ * there by folding, become one combined edge counting the links and how many are still open
+ * (blocker not Done); links inside one node disappear. Cycles are recomputed on the result.
+ * Also returns which edge each of `graph`'s edges is drawn as.
  */
-function foldEdges(graph: Graph, nodes: GraphNode[], shownAs: ReadonlyMap<string, string>): Graph {
+function foldEdges(
+  graph: Graph,
+  nodes: GraphNode[],
+  shownAs: ReadonlyMap<string, string>,
+): { graph: Graph; edgeShownAs: Map<string, string> } {
   const byUid = new Map(graph.nodes.map((n) => [n.uid, n]));
-  const kept: GraphEdge[] = [];
-  const combined = new Map<string, GraphEdge>();
+  const groups = new Map<string, { source: string; target: string; edges: GraphEdge[]; moved: boolean }>();
   for (const e of graph.edges) {
     const [s, t] = [getOrThrow(shownAs, e.source), getOrThrow(shownAs, e.target)];
-    if (s === t) continue; // inside one epic
-    if (s === e.source && t === e.target) {
-      kept.push(e);
+    if (s === t) continue; // inside one folded node
+    const key = JSON.stringify([e.kind, s, t]);
+    const group = groups.get(key) ?? { source: s, target: t, edges: [], moved: false };
+    groups.set(key, { ...group, edges: [...group.edges, e], moved: group.moved || s !== e.source || t !== e.target });
+  }
+  const edges: GraphEdge[] = [];
+  const edgeShownAs = new Map<string, string>();
+  for (const { source, target, edges: members, moved } of groups.values()) {
+    if (!moved) {
+      // Nothing folded into either end: each link draws as itself.
+      for (const e of members) edgeShownAs.set(e.id, e.id);
+      edges.push(...members);
       continue;
     }
-    const id = `agg:${e.kind}:${s}->${t}`;
+    const first = members[0];
+    const id = `agg:${first.kind}:${source}->${target}`;
     // An edge already combined (by an epic fold) brings its own counts.
-    const open = e.aggregate?.open ?? (byUid.get(e.source)?.statusCategory !== "done" ? 1 : 0);
-    const links = e.aggregate?.links ?? 1;
-    const prev = combined.get(id);
-    combined.set(id, {
+    const links = members.reduce((n, e) => n + (e.aggregate?.links ?? 1), 0);
+    const open = members.reduce((n, e) => n + (e.aggregate?.open ?? (byUid.get(e.source)?.statusCategory !== "done" ? 1 : 0)), 0);
+    for (const e of members) edgeShownAs.set(e.id, id);
+    edges.push({
       id,
-      source: s,
-      target: t,
-      kind: e.kind,
-      linkType: e.linkType,
+      source,
+      target,
+      kind: first.kind,
+      linkType: first.linkType,
       linkId: id,
-      crossSite: (prev?.crossSite ?? false) || e.crossSite,
-      aggregate: { links: (prev?.aggregate?.links ?? 0) + links, open: (prev?.aggregate?.open ?? 0) + open },
+      crossSite: members.some((e) => e.crossSite),
+      aggregate: { links, open },
     });
   }
-
-  const edges = [...kept, ...combined.values()];
-  return { nodes, edges, ...findCycles(nodes, edges) };
+  return { graph: { nodes, edges, ...findCycles(nodes, edges) }, edgeShownAs };
 }
 
 /**
@@ -149,7 +163,7 @@ export function collapseParents(graph: Graph, insights: Insights, collapsed: Rea
     };
     return [{ ...n, rollup }];
   });
-  return { graph: foldEdges(graph, nodes, shownAs), shownAs };
+  return { ...foldEdges(graph, nodes, shownAs), shownAs };
 }
 
 /** Epic folds, then parent folds on what they leave: one graph, and where each loaded issue ends up. */
@@ -165,12 +179,11 @@ export function collapseAll(
   const parents = collapseParents(epics?.graph ?? graph, insights, foldedParents);
   if (!epics) return parents;
   const shownAs = new Map([...epics.shownAs].map(([uid, shown]) => [uid, parents.shownAs.get(shown) ?? shown]));
-  return { graph: parents.graph, shownAs };
-}
-
-/** The id an original edge is drawn under after collapsing (itself, or the combined edge). */
-export function shownEdgeId(e: GraphEdge, shownAs: ReadonlyMap<string, string>): string | undefined {
-  const [s, t] = [shownAs.get(e.source) ?? e.source, shownAs.get(e.target) ?? e.target];
-  if (s === t) return undefined;
-  return s === e.source && t === e.target ? e.id : `agg:${e.kind}:${s}->${t}`;
+  const edgeShownAs = new Map(
+    [...epics.edgeShownAs].flatMap(([id, shown]) => {
+      const final = parents.edgeShownAs.get(shown);
+      return final === undefined ? [] : [[id, final] as const];
+    }),
+  );
+  return { graph: parents.graph, shownAs, edgeShownAs };
 }

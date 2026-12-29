@@ -201,7 +201,7 @@ export function BlockedCount({ count }: { count: number }): ReactElement {
 }
 
 /** Epic-map summary card: progress across the epic's loaded issues. */
-function RollupBody({
+export function RollupBody({
   node,
   rollup: r,
   compact,
@@ -221,7 +221,7 @@ function RollupBody({
     <>
       <div className="card-row1">
         <TypeIcon type={r.parent ? node.issueType : "Epic"} />
-        <span className="card-key">{node.key}</span>
+        <CardKey ticketKey={node.key} />
         <span className={`pill pill-${node.statusCategory}`}>
           {r.done}/{total} done
         </span>

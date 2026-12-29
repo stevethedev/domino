@@ -8,7 +8,7 @@ import { assigneeAccountsOf } from "./data/narrowQuery";
 import { useServerFilterValues } from "./state/useServerFilterValues";
 import { useValueCounts } from "./state/useValueCounts";
 import { collapseAll, summaryUid } from "./graph/collapse";
-import { ancestorsOf } from "./graph/hierarchy";
+import { unfoldedToShow } from "./graph/hierarchy";
 import { hasChanges } from "./graph/changes";
 import { computeInsights, isHighlightScope, type Highlight, type HighlightScope, type Insights } from "./graph/insights";
 import { myIssues } from "./graph/mine";
@@ -76,7 +76,7 @@ import { LoadingMessage, LoadPill, useDelayed, useInert } from "./ui/LoadStatus"
 import { ScopeInputs } from "./ui/ScopeInputs";
 import { SavedViewsMenu } from "./ui/SavedViewsMenu";
 import { SiteSelector } from "./ui/SiteSelector";
-import { FOLD_MS, localToday } from "./ui/timeline/timelineLayout";
+import { FOLD_MS, foldedRows, localToday, withFoldedEnds } from "./ui/timeline/timelineLayout";
 import { isViewMode, ViewToggle, type ViewMode } from "./ui/ViewToggle";
 import { screenLayout } from "./ui/traverseLayout";
 import { typesText } from "./ui/typesText";
@@ -483,15 +483,11 @@ function Shell(): ReactElement {
       clearTimeout(timer);
     };
   }, [pendingFocus]);
-  /** The folded parents an issue is hidden inside (in either view), nearest first. */
-  const foldedAncestors = (uid: string): string[] =>
-    ancestorsOf(uid, (u) => nodesByUid.get(u)?.parentUid).filter((a) => collapsedParents.has(a));
-  /** Unfolds the parents hiding `uid`, if any; true when there were some. */
+  /** Unfolds the parents hiding `uid` (in either view), if any; true when there were some. */
   const unfoldParentsOf = (uid: string): boolean => {
-    const hiding = foldedAncestors(uid);
-    if (hiding.length === 0) return false;
-    setCollapsedParents(new Set([...collapsedParents].filter((p) => !hiding.includes(p))));
-    return true;
+    const next = unfoldedToShow(uid, collapsedParents, (u) => nodesByUid.get(u)?.parentUid);
+    if (next) setCollapsedParents(next);
+    return next !== null;
   };
   /** In the Graph, an issue inside a folded epic or parent is revealed by unfolding those first. */
   const focusInGraph = (uid: string, moveFocus = true, follow = false): void => {
@@ -624,7 +620,12 @@ function Shell(): ReactElement {
    */
   const trail = useRef<Trail | null>(null);
   /** Where the drawn issues are right now, over the links drawn (read at key press, not render). */
-  const layoutNow = (): TraverseLayout => screenLayout(visibleSubgraph(drawnGraph, filters).edges);
+  const layoutNow = (): TraverseLayout => {
+    const { nodes, edges } = visibleSubgraph(drawnGraph, filters);
+    if (viewMode === "graph") return screenLayout(edges);
+    // The Timeline draws a folded parent's sub-issues' arrows from its row: follow them from there too.
+    return screenLayout(withFoldedEnds(edges, foldedRows(nodes, lanesFor(view.groupBy, insights), collapsedParents)));
+  };
   const traverse = (uid: string, move: Move): boolean => {
     const result = step(uid, move, trail.current, layoutNow());
     if (!result) return false;
@@ -692,6 +693,8 @@ function Shell(): ReactElement {
         },
       },
     });
+    // A folded parent would keep it from ever being drawn: unfold it now, with the filters.
+    unfoldParentsOf(uid);
     // Layout runs off the main thread: once the issue (or the epic card it's folded into) is
     // drawn, focus it; the focus helpers handle folded epics and collapsed lanes.
     const epicUid = node.epic?.uid;

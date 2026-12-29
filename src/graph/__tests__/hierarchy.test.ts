@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ancestorsOf, childrenByParent, descendantsOf, outermostFolded } from "../hierarchy";
+import { ancestorsOf, childrenByParent, descendantsOf, outermostFolded, unfoldedToShow } from "../hierarchy";
 
 const n = (uid: string, parentUid?: string): { uid: string; parentUid?: string } => ({ uid, ...(parentUid ? { parentUid } : {}) });
 // p > (c1 > g), c2; x's parent isn't loaded.
@@ -11,6 +11,15 @@ describe("childrenByParent", () => {
       new Map([
         ["p", ["c1", "c2"]],
         ["c1", ["g"]],
+      ]),
+    );
+  });
+
+  it("breaks a parent cycle at its first uid, which becomes a root", () => {
+    expect(childrenByParent([n("b", "a"), n("a", "b"), n("c", "b")])).toEqual(
+      new Map([
+        ["a", ["b"]],
+        ["b", ["c"]],
       ]),
     );
   });
@@ -60,7 +69,29 @@ describe("outermostFolded", () => {
     expect(outermostFolded(nodes, new Set(["c1"]))).toEqual(new Map([["g", "c1"]]));
   });
 
+  it("keeps one card of a parent cycle when every parent in it is collapsed: the cycle breaks at its first uid", () => {
+    const cyc = [n("a", "b"), n("b", "a"), n("k", "b")];
+    expect(outermostFolded(cyc, new Set(["a", "b"]))).toEqual(
+      new Map([
+        ["b", "a"],
+        ["k", "a"],
+      ]),
+    );
+  });
+
   it("folds nothing for a parent that isn't loaded", () => {
     expect(outermostFolded(nodes, new Set(["gone"])).size).toBe(0);
+  });
+});
+
+describe("unfoldedToShow", () => {
+  const parentOf = (u: string): string | undefined => nodes.find((x) => x.uid === u)?.parentUid;
+  it("drops every collapsed parent hiding the issue, at any depth, keeping the other folds", () => {
+    expect(unfoldedToShow("g", new Set(["p", "c1", "other"]), parentOf)).toEqual(new Set(["other"]));
+  });
+
+  it("is null when no collapsed parent hides it", () => {
+    expect(unfoldedToShow("g", new Set(["c2"]), parentOf)).toBeNull();
+    expect(unfoldedToShow("p", new Set(["p"]), parentOf)).toBeNull();
   });
 });

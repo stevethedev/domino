@@ -1,7 +1,7 @@
 import { Background, Controls, getNodesBounds, MiniMap, Panel, ReactFlow, useReactFlow, useStoreApi, type Rect } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { blockingChain } from "../graph/analysis";
-import { collapseAll, shownEdgeId } from "../graph/collapse";
+import { collapseAll } from "../graph/collapse";
 import { childrenByParent, descendantsOf } from "../graph/hierarchy";
 import { previewOf, type LinkPreview, type Move } from "../graph/traverse";
 import { emphasis, type Highlight, type HighlightScope, type Insights } from "../graph/insights";
@@ -339,7 +339,7 @@ export function Canvas({
     const e = emphasis(view.highlight, insights, view.highlightScope);
     if (!e || !collapsed) return e;
     const nodes = new Set([...e.nodes].map((u) => collapsed.shownAs.get(u) ?? u));
-    const edges = new Set(loaded.edges.filter((x) => e.edges.has(x.id)).flatMap((x) => shownEdgeId(x, collapsed.shownAs) ?? []));
+    const edges = new Set([...e.edges].flatMap((id) => collapsed.edgeShownAs.get(id) ?? []));
     return { nodes, edges };
   }, [view.highlight, view.highlightScope, insights, collapsed, loaded.edges]);
   const chain = useMemo(() => (hovered ? blockingChain(graph, hovered) : null), [graph, hovered]);

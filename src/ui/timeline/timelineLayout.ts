@@ -1,8 +1,9 @@
 import type { CardOrder, Lane, LaneFn } from "../../graph/layout";
+import { acyclicParents } from "../../graph/hierarchy";
 import { addDays, daysBetween, entryEnd, maxDay, minDay, type Day, type Span, type TimelineEntry } from "../../graph/schedule";
 import { naturalCompare } from "../../graph/sort";
 import { fmtDay } from "../format";
-import type { GraphNode } from "../../graph/types";
+import type { GraphEdge, GraphNode } from "../../graph/types";
 import { getOrThrow, isOneOf } from "../../lib/guards";
 
 export type Scale = "day" | "week" | "month";
@@ -155,41 +156,76 @@ export function layoutRows(
 }
 
 /** A row in tree order: how deep it nests, how many rows nest under it, and its parents in the lane (nearest first). */
-type TreeRow = Readonly<{ row: TimelineRowData; depth: number; children: number; ancestors: readonly string[] }>;
+type TreeRow<R> = Readonly<{ row: R; depth: number; children: number; ancestors: readonly string[] }>;
 
 /**
  * A lane's rows (already sorted) with each row's children right after it, depth first, and siblings
  * kept in the sorted order, so a parent and everything under it move as one by the parent's place.
  * A row nests only under a parent that's a row of the same lane; an epic lane's own epic isn't a
- * parent here (the lane already stands for it). Rows caught in a parent cycle start a tree of their own.
+ * parent here (the lane already stands for it). A parent cycle is broken as `acyclicParents` breaks it.
  */
-export function treeOrder(rows: readonly TimelineRowData[], laneEpicUid?: string): TreeRow[] {
-  const inLane = new Set(rows.map((r) => r.node.uid));
-  const parentOf = (r: TimelineRowData): string | undefined => {
-    const p = r.node.parentUid;
-    return p !== undefined && p !== r.node.uid && p !== laneEpicUid && inLane.has(p) ? p : undefined;
-  };
-  const kids = new Map<string, TimelineRowData[]>();
+export function treeOrder<R extends { node: GraphNode }>(rows: readonly R[], laneEpicUid?: string): TreeRow<R>[] {
+  const parent = acyclicParents(
+    rows.map((r) => (r.node.parentUid === laneEpicUid ? { uid: r.node.uid } : { uid: r.node.uid, parentUid: r.node.parentUid })),
+  );
+  const kids = new Map<string, R[]>();
   for (const r of rows) {
-    const p = parentOf(r);
+    const p = parent.get(r.node.uid);
     if (p !== undefined) kids.set(p, [...(kids.get(p) ?? []), r]);
   }
-  const out: TreeRow[] = [];
-  const seen = new Set<string>();
-  const visit = (r: TimelineRowData, ancestors: readonly string[]): number => {
-    seen.add(r.node.uid);
+  const out: TreeRow<R>[] = [];
+  const visit = (r: R, ancestors: readonly string[]): number => {
     const at = out.length;
     out.push({ row: r, depth: ancestors.length, children: 0, ancestors });
     let count = 0;
-    for (const c of kids.get(r.node.uid) ?? []) {
-      if (!seen.has(c.node.uid)) count += 1 + visit(c, [r.node.uid, ...ancestors]);
-    }
+    for (const c of kids.get(r.node.uid) ?? []) count += 1 + visit(c, [r.node.uid, ...ancestors]);
     out[at] = { ...out[at], children: count };
     return count;
   };
-  for (const r of rows) if (parentOf(r) === undefined) visit(r, []);
-  for (const r of rows) if (!seen.has(r.node.uid)) visit(r, []); // a cycle: no row of it is a root
+  for (const r of rows) if (!parent.has(r.node.uid)) visit(r, []);
   return out;
+}
+
+/**
+ * Each row the timeline hides inside a collapsed parent -> the outermost collapsed parent it folds
+ * into, nesting as `layoutRows` does (within a lane, never under an epic lane's own epic). Rows in
+ * collapsed lanes are mapped too: the lane hides them anyway.
+ */
+export function foldedRows(
+  nodes: readonly GraphNode[],
+  laneOf: LaneFn | undefined,
+  collapsedParents: ReadonlySet<string>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (collapsedParents.size === 0) return out;
+  const lanes = new Map<string, { lane: Lane; rows: { node: GraphNode }[] }>();
+  for (const node of nodes) {
+    const lane = laneOf?.(node) ?? { id: "all", label: "" };
+    const group = lanes.get(lane.id) ?? { lane, rows: [] };
+    lanes.set(lane.id, { lane, rows: [...group.rows, { node }] });
+  }
+  for (const { lane, rows } of lanes.values()) {
+    for (const { row, ancestors } of treeOrder(rows, lane.epicUid)) {
+      const into = [...ancestors].reverse().find((a) => collapsedParents.has(a));
+      if (into !== undefined) out.set(row.node.uid, into);
+    }
+  }
+  return out;
+}
+
+/**
+ * `edges`, plus each one again from (or to) the parent row a folded end shows as (`folded`, see
+ * `foldedRows`), so moving along the arrows drawn from a folded parent reaches what they point at.
+ * The originals stay, so a move can still head for the hidden row (and unfold its parent).
+ */
+export function withFoldedEnds(edges: readonly GraphEdge[], folded: ReadonlyMap<string, string>): GraphEdge[] {
+  if (folded.size === 0) return [...edges];
+  const extra = edges.flatMap((e): GraphEdge[] => {
+    const [source, target] = [folded.get(e.source) ?? e.source, folded.get(e.target) ?? e.target];
+    if (source === target || (source === e.source && target === e.target)) return [];
+    return [{ ...e, id: `folded:${e.id}`, source, target }];
+  });
+  return [...edges, ...extra];
 }
 
 /** Header flags that end at `right` (px) and are `width` wide; see `stackFlags`. */
