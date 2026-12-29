@@ -244,6 +244,6 @@ describe("collapseAll", () => {
     const rollup = defined(c.graph.nodes[0].rollup, "rollup");
     expect([...rollup.members].sort()).toEqual(["a:E-1", "a:S-1"]);
     expect(rollup.done).toBe(1);
-    expect(rollup.memberNodes.map((n) => n.uid)).toEqual(["a:S-1"]);
+    expect(rollup.memberNodes.map((n) => n.uid).sort()).toEqual(["a:E-1", "a:S-1"]);
   });
 });

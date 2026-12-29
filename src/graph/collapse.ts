@@ -137,8 +137,10 @@ function foldEdges(
  * Folds the parents in `collapsed` over their sub-issues (at any depth): each stays as its own card,
  * now carrying a `rollup` of the issues folded into it, and those issues are shown as it. A parent
  * inside another folded parent folds into the outer one. Links are combined as `collapseEpics` does.
+ * `unfolded` is the graph before any epic folds, where a folded epic's own issue is looked up.
  */
-export function collapseParents(graph: Graph, insights: Insights, collapsed: ReadonlySet<string>): CollapsedGraph {
+export function collapseParents(graph: Graph, insights: Insights, collapsed: ReadonlySet<string>, unfolded: Graph = graph): CollapsedGraph {
+  const issueByUid = new Map(unfolded.nodes.map((n) => [n.uid, n]));
   const into = outermostFolded(
     graph.nodes.filter((n) => !n.ghost),
     collapsed,
@@ -155,7 +157,10 @@ export function collapseParents(graph: Graph, insights: Insights, collapsed: Rea
     if (!ms) return [n];
     // A folded epic's summary stands for the epic and its issues.
     const uids = ms.flatMap((m) => (m.rollup ? [m.rollup.epicUid, ...m.rollup.members] : [m.uid]));
-    const issues = ms.flatMap((m) => (m.rollup ? m.rollup.memberNodes : [m]));
+    const issues = uids.flatMap((uid) => {
+      const issue = issueByUid.get(uid);
+      return issue && !issue.ghost ? [issue] : [];
+    });
     const rollup: EpicRollup = { epicUid: n.uid, parent: true, members: uids, ...counts(issues, insights) };
     return [{ ...n, rollup }];
   });
@@ -182,7 +187,7 @@ export function collapseAll(
   if (foldedEpics.size === 0 && foldedParents.size === 0) return null;
   const epics = foldedEpics.size > 0 ? collapseEpics(graph, insights, foldedEpics) : null;
   if (foldedParents.size === 0) return epics;
-  const parents = collapseParents(epics?.graph ?? graph, insights, foldedParents);
+  const parents = collapseParents(epics?.graph ?? graph, insights, foldedParents, graph);
   if (!epics) return parents;
   const shownAs = new Map([...epics.shownAs].map(([uid, shown]) => [uid, parents.shownAs.get(shown) ?? shown]));
   const edgeShownAs = new Map(
