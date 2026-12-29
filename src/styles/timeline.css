@@ -606,3 +606,40 @@
   margin-left: auto;
   translate: none;
 }
+
+/* Nested sub-issues: each level indents the label; a parent's chevron folds the rows under it. */
+.tl-row .tl-label {
+  padding-left: calc(var(--space-3) + var(--tl-depth, 0) * 16px);
+}
+.tl-fold,
+.tl-fold-spacer {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: calc(-1 * var(--space-1));
+}
+.tl-fold {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+.tl-fold:hover {
+  background: var(--surface-2);
+}
+.tl-fold[data-expanded="true"] .sb-chevron {
+  transform: rotate(90deg);
+}
+.tl-fold-count {
+  flex: none;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+/* What a collapsed parent's sub-issues span, behind its own bar. Translucent, like a folded lane's. */
+.tl-bar.tl-folded-span {
+  top: calc(50% - 4px);
+  height: 8px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  border: none;
+}

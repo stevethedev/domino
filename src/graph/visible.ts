@@ -37,11 +37,20 @@ export const hasIssueFilters = (f: IssueFilters): boolean =>
 
 /**
  * Whether an issue passes the issue filters. Epic-map summary cards always do (they stand for many
- * issues). Ghosts have no loaded assignee and often no priority, so only status and type apply to
- * them (the assignee and priority menus list only loaded issues' values).
+ * issues); a parent folded over its sub-issues does when it or any issue folded into it does, so
+ * folding never hides an issue the filters keep.
  */
 export function passesIssueFilters(n: GraphNode, f: IssueFilters): boolean {
-  if (n.rollup) return true;
+  if (!n.rollup) return passesOwnFields(n, f);
+  return !n.rollup.parent || passesOwnFields(n, f) || n.rollup.memberNodes.some((m) => passesOwnFields(m, f));
+}
+
+/**
+ * Whether an issue's own fields pass the issue filters. Ghosts have no loaded assignee and often no
+ * priority, so only status and type apply to them (the assignee and priority menus list only loaded
+ * issues' values).
+ */
+function passesOwnFields(n: GraphNode, f: IssueFilters): boolean {
   if (f.hiddenCategories.includes(n.statusCategory) || f.hiddenStatuses.includes(n.statusName) || f.hiddenTypes.includes(n.issueType))
     return false;
   if (n.ghost) return true;

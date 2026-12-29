@@ -148,7 +148,7 @@ export function ticketComparator(
 /**
  * `order` for a graph with folded epics: a folded epic's summary card has no fields of its own,
  * so it sorts as its best member (under `order`), the way lanes order by their first ticket.
- * `members` looks up the epic's loaded tickets by uid.
+ * `members` looks up the epic's loaded tickets by uid. A parent folded over its sub-issues sorts as itself.
  */
 export function orderWithSummaries(
   order: (a: GraphNode, b: GraphNode) => number,
@@ -156,7 +156,7 @@ export function orderWithSummaries(
 ): (a: GraphNode, b: GraphNode) => number {
   const representatives = new Map<string, GraphNode>();
   const representative = (n: GraphNode): GraphNode => {
-    if (!n.rollup) return n;
+    if (!n.rollup || n.rollup.parent) return n; // a folded parent has its own fields
     const known = representatives.get(n.uid);
     if (known) return known;
     const best = n.rollup.members

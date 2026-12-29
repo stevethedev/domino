@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { GraphNode } from "../../../graph/types";
-import { TimelineRow, type RowFlags } from "../TimelineRow";
+import type { TimelineRowModel } from "../timelineLayout";
+import { parentKey, TimelineRow, type RowFlags } from "../TimelineRow";
 
 const node: GraphNode = {
   uid: "a:CORE-1",
@@ -21,6 +22,7 @@ const row = (
   flags: Partial<RowFlags>,
   epic?: { projected: { start: string; end: string }; work: { start: string; end: string }; children: number },
   tabbable = false,
+  nesting: Partial<Pick<TimelineRowModel, "depth" | "children" | "expanded">> = {},
 ): string =>
   renderToStaticMarkup(
     createElement(TimelineRow, {
@@ -34,8 +36,13 @@ const row = (
         },
         y: 0,
         folded: false,
+        depth: 0,
+        children: 0,
+        expanded: true,
+        ...nesting,
       },
       epic,
+      onExpand: () => undefined,
       rangeStart: "2026-11-01",
       scale: "day",
       today: "2026-11-02",
@@ -81,5 +88,35 @@ describe("TimelineRow", () => {
 
   it("names its keys: ←/→ follow links, ↑ ↓ Home End PgUp PgDn move through the timeline", () => {
     expect(row({})).toContain('aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown"');
+  });
+
+  it("gives a parent row a fold chevron, saying how many sub-issues it holds and whether they show", () => {
+    const open = row({}, undefined, false, { children: 2, expanded: true });
+    expect(open).toContain('class="tl-fold"');
+    expect(open).toContain('data-expanded="true"');
+    expect(open).toMatch(/aria-label="[^"]*2 sub-issues shown below/);
+    expect(open).toContain('aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown - +"');
+    expect(open).not.toContain("tl-fold-count");
+    const shut = row({}, undefined, false, { children: 1, expanded: false });
+    expect(shut).toMatch(/aria-label="[^"]*1 sub-issue hidden/);
+    expect(shut).toContain('<span class="tl-fold-count" aria-hidden="true">+1</span>');
+  });
+
+  it("indents a nested row by its depth, and gives a row with no sub-issues no chevron", () => {
+    const nested = row({}, undefined, false, { depth: 2 });
+    expect(nested).toContain("--tl-depth:2");
+    expect(nested).toContain("tl-fold-spacer");
+    expect(nested).not.toContain('class="tl-fold"');
+    expect(row({})).not.toContain("tl-fold");
+  });
+});
+
+describe("parentKey", () => {
+  it("folds on -, unfolds on + or =, and does nothing for a row without sub-issues", () => {
+    expect(parentKey("-", 2)).toBe("fold");
+    expect(parentKey("+", 2)).toBe("unfold");
+    expect(parentKey("=", 2)).toBe("unfold");
+    expect(parentKey("a", 2)).toBeNull();
+    expect(parentKey("-", 0)).toBeNull();
   });
 });

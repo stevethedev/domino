@@ -1,9 +1,10 @@
 import type { CardOrder, Lane, LaneFn } from "../../graph/layout";
+import { acyclicParents } from "../../graph/hierarchy";
 import { addDays, daysBetween, entryEnd, maxDay, minDay, type Day, type Span, type TimelineEntry } from "../../graph/schedule";
 import { naturalCompare } from "../../graph/sort";
 import { fmtDay } from "../format";
-import type { GraphNode } from "../../graph/types";
-import { isOneOf } from "../../lib/guards";
+import type { GraphEdge, GraphNode } from "../../graph/types";
+import { getOrThrow, isOneOf } from "../../lib/guards";
 
 export type Scale = "day" | "week" | "month";
 export const SCALES: readonly Scale[] = ["day", "week", "month"];
@@ -18,8 +19,24 @@ export const LANE_HEIGHT = 30;
 /** How long a lane takes to fold or unfold; matches `--fold-ms` in timeline.css (via --duration-base). */
 export const FOLD_MS = 200;
 
-/** `folded`: the row's lane is collapsed; it stays mounted at the header's y (hidden) so folding can animate. */
-export type TimelineRowModel = { kind: "row"; node: GraphNode; entry: TimelineEntry; y: number; folded: boolean };
+/**
+ * `folded`: the row is hidden, because its lane is collapsed or (`foldedInto`) a collapsed parent row
+ * holds it; it stays mounted at the header's or parent's y so folding can animate. `depth` is how far
+ * it nests under parents in its lane, `children` how many rows nest under it (at any depth), and
+ * `expanded` whether they show (always true when it has none).
+ */
+export type TimelineRowModel = {
+  kind: "row";
+  node: GraphNode;
+  entry: TimelineEntry;
+  y: number;
+  folded: boolean;
+  /** The outermost collapsed parent row it's folded into, when that (not its lane) hides it. */
+  foldedInto?: string;
+  depth: number;
+  children: number;
+  expanded: boolean;
+};
 export type TimelineLaneModel = {
   kind: "lane";
   lane: Lane;
@@ -51,8 +68,10 @@ function entryStart(e: TimelineEntry): Day {
  * with catch-all lanes last. With `order` (the user's sort), rows follow it instead, and lanes
  * order by their first row under it; pass a comparator that leaves ties (see `ticketComparator`)
  * so start date breaks them. A collapsed lane takes only its header's height; its rows come back
- * `folded` at the header's y. Returns items with their y offsets, the total height, and every
- * row (collapsed or not) for date ranges and counts.
+ * `folded` at the header's y. Within a lane, rows nest under their parent's row (see `treeOrder`);
+ * a parent in `collapsedParents` hides the rows under it, which come back `folded` at its y.
+ * Returns items with their y offsets, the total height, and every row (collapsed or not) for date
+ * ranges and counts.
  */
 export function layoutRows(
   nodes: readonly GraphNode[],
@@ -60,6 +79,7 @@ export function layoutRows(
   laneOf: LaneFn | undefined,
   collapsed: ReadonlySet<string> = new Set(),
   order?: CardOrder,
+  collapsedParents: ReadonlySet<string> = new Set(),
 ): { items: TimelineItem[]; height: number; all: TimelineRowData[] } {
   type Row = TimelineRowData;
   const lanes = new Map<string, { lane: Lane; rows: Row[] }>();
@@ -87,14 +107,16 @@ export function layoutRows(
   const byRow = order ? bySort(order) : byStart;
   const byFirstRow = order ? bySort(order) : (a: Row, b: Row): number => startOf(a).localeCompare(startOf(b));
   const ordered = [...lanes.values()]
-    .map((l) => ({ ...l, rows: [...l.rows].sort(byRow) }))
-    .sort(
-      (a, b) => Number(!!a.lane.last) - Number(!!b.lane.last) || byFirstRow(a.rows[0], b.rows[0]) || a.lane.id.localeCompare(b.lane.id),
-    );
+    .map((l) => {
+      const sorted = [...l.rows].sort(byRow);
+      return { lane: l.lane, first: sorted[0], tree: treeOrder(sorted, l.lane.epicUid) };
+    })
+    .sort((a, b) => Number(!!a.lane.last) - Number(!!b.lane.last) || byFirstRow(a.first, b.first) || a.lane.id.localeCompare(b.lane.id))
+    .map(({ lane, tree }) => ({ lane, tree, rows: tree.map((t) => t.row) }));
 
   const items: TimelineItem[] = [];
   let y = 0;
-  for (const { lane, rows } of ordered) {
+  for (const { lane, rows, tree } of ordered) {
     const isCollapsed = !!laneOf && collapsed.has(lane.id);
     if (laneOf) {
       items.push({
@@ -108,12 +130,122 @@ export function layoutRows(
       });
       y += LANE_HEIGHT;
     }
-    for (const { node, entry } of rows) {
-      items.push({ kind: "row", node, entry, y: isCollapsed ? y - LANE_HEIGHT : y, folded: isCollapsed });
-      if (!isCollapsed) y += ROW_HEIGHT;
+    const rowY = new Map<string, number>();
+    for (const { row, depth, children, ancestors } of tree) {
+      const { node, entry } = row;
+      const expanded = children === 0 || !collapsedParents.has(node.uid);
+      const foldedInto = isCollapsed ? undefined : outermostCollapsed(ancestors, collapsedParents);
+      const rowTop = isCollapsed ? y - LANE_HEIGHT : foldedInto !== undefined ? getOrThrow(rowY, foldedInto) : y;
+      rowY.set(node.uid, rowTop);
+      items.push({
+        kind: "row",
+        node,
+        entry,
+        y: rowTop,
+        folded: isCollapsed || foldedInto !== undefined,
+        ...(foldedInto !== undefined ? { foldedInto } : {}),
+        depth,
+        children,
+        expanded,
+      });
+      if (!isCollapsed && foldedInto === undefined) y += ROW_HEIGHT;
     }
   }
   return { items, height: y, all: ordered.flatMap((l) => l.rows) };
+}
+
+/** The farthest of `ancestors` (nearest first) that's collapsed: the parent row still drawn for what it folds. */
+const outermostCollapsed = (ancestors: readonly string[], collapsed: ReadonlySet<string>): string | undefined =>
+  ancestors.filter((a) => collapsed.has(a)).at(-1);
+
+/** A row in tree order: how deep it nests, how many rows nest under it, and its parents in the lane (nearest first). */
+type TreeRow<R> = Readonly<{ row: R; depth: number; children: number; ancestors: readonly string[] }>;
+
+/**
+ * A lane's rows (already sorted) with each row's children right after it, depth first, and siblings
+ * kept in the sorted order, so a parent and everything under it move as one by the parent's place.
+ * A row nests only under a parent that's a row of the same lane; an epic lane's own epic isn't a
+ * parent here (the lane already stands for it). A parent cycle is broken as `acyclicParents` breaks it.
+ */
+export function treeOrder<R extends { node: GraphNode }>(rows: readonly R[], laneEpicUid?: string): TreeRow<R>[] {
+  const parent = parentsInLane(
+    rows.map((r) => r.node),
+    laneEpicUid,
+  );
+  const kids = new Map<string, R[]>();
+  for (const r of rows) {
+    const p = parent.get(r.node.uid);
+    if (p !== undefined) kids.set(p, [...(kids.get(p) ?? []), r]);
+  }
+  const out: TreeRow<R>[] = [];
+  const visit = (r: R, ancestors: readonly string[]): number => {
+    const at = out.length;
+    out.push({ row: r, depth: ancestors.length, children: 0, ancestors });
+    let count = 0;
+    for (const c of kids.get(r.node.uid) ?? []) count += 1 + visit(c, [r.node.uid, ...ancestors]);
+    out[at] = { ...out[at], children: count };
+    return count;
+  };
+  for (const r of rows) if (!parent.has(r.node.uid)) visit(r, []);
+  return out;
+}
+
+/** Each of a lane's rows' parent among its rows (see `treeOrder`): never the lane's own epic. */
+const parentsInLane = (nodes: readonly GraphNode[], laneEpicUid: string | undefined): Map<string, string> =>
+  acyclicParents(nodes.map((n) => (n.parentUid === laneEpicUid ? { uid: n.uid } : { uid: n.uid, parentUid: n.parentUid })));
+
+/** `nodes` grouped into their lanes (one lane when there are none), in first-seen order. */
+function byLane(nodes: readonly GraphNode[], laneOf: LaneFn | undefined): { lane: Lane; nodes: GraphNode[] }[] {
+  const lanes = new Map<string, { lane: Lane; nodes: GraphNode[] }>();
+  for (const node of nodes) {
+    const lane = laneOf?.(node) ?? { id: "all", label: "" };
+    lanes.set(lane.id, { lane, nodes: [...(lanes.get(lane.id)?.nodes ?? []), node] });
+  }
+  return [...lanes.values()];
+}
+
+/** Each row's parent row as the timeline nests them: within its lane, never an epic lane's own epic. */
+export function laneParents(nodes: readonly GraphNode[], laneOf: LaneFn | undefined): Map<string, string> {
+  return new Map(byLane(nodes, laneOf).flatMap(({ lane, nodes: rows }) => [...parentsInLane(rows, lane.epicUid)]));
+}
+
+/**
+ * Each row the timeline hides inside a collapsed parent -> the outermost collapsed parent it folds
+ * into, nesting as `layoutRows` does (within a lane, never under an epic lane's own epic). Rows in
+ * collapsed lanes are mapped too: the lane hides them anyway.
+ */
+export function foldedRows(
+  nodes: readonly GraphNode[],
+  laneOf: LaneFn | undefined,
+  collapsedParents: ReadonlySet<string>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (collapsedParents.size === 0) return out;
+  for (const { lane, nodes: rows } of byLane(nodes, laneOf)) {
+    for (const { row, ancestors } of treeOrder(
+      rows.map((node) => ({ node })),
+      lane.epicUid,
+    )) {
+      const into = outermostCollapsed(ancestors, collapsedParents);
+      if (into !== undefined) out.set(row.node.uid, into);
+    }
+  }
+  return out;
+}
+
+/**
+ * `edges`, plus each one again from (or to) the parent row a folded end shows as (`folded`, see
+ * `foldedRows`), so moving along the arrows drawn from a folded parent reaches what they point at.
+ * The originals stay, so a move can still head for the hidden row (and unfold its parent).
+ */
+export function withFoldedEnds(edges: readonly GraphEdge[], folded: ReadonlyMap<string, string>): GraphEdge[] {
+  if (folded.size === 0) return [...edges];
+  const extra = edges.flatMap((e): GraphEdge[] => {
+    const [source, target] = [folded.get(e.source) ?? e.source, folded.get(e.target) ?? e.target];
+    if (source === target || (source === e.source && target === e.target)) return [];
+    return [{ ...e, id: `folded:${e.id}`, source, target }];
+  });
+  return [...edges, ...extra];
 }
 
 /** Header flags that end at `right` (px) and are `width` wide; see `stackFlags`. */
@@ -126,6 +258,21 @@ export const laneStop = (laneId: string): string => `lane ${laneId}`;
  */
 export const navOrder = (items: readonly TimelineItem[]): string[] =>
   items.flatMap((i) => (i.kind === "lane" ? [laneStop(i.lane.id)] : i.folded ? [] : [i.node.uid]));
+
+/**
+ * Where focus goes when a row folds away: the parent row it folded into (its uid), else its lane's
+ * header (`laneStop`), with that stop's laid-out y; undefined when there's no such row or lane.
+ */
+export function foldStop(items: readonly TimelineItem[], uid: string): { id: string; y: number } | undefined {
+  const row = items.find((i): i is TimelineRowModel => i.kind === "row" && i.node.uid === uid);
+  if (row?.foldedInto !== undefined) {
+    const parent = row.foldedInto;
+    const at = items.find((i) => i.kind === "row" && i.node.uid === parent);
+    if (at) return { id: parent, y: at.y };
+  }
+  const lane = laneContaining(items, uid);
+  return lane && { id: laneStop(lane.id), y: lane.y };
+}
 
 /**
  * The lane a row sits in (in `items`) and its header's laid-out y, or undefined when there's no
@@ -307,6 +454,23 @@ export function summarizeEpics(nodes: readonly GraphNode[], timeline: ReadonlyMa
 export const isEpicNode = (n: GraphNode): boolean => n.epic?.uid === n.uid;
 
 /**
+ * For each collapsed parent row: the envelope of the work folded into it, which it draws behind its
+ * own bar. Ghosts, epic rows and undated placeholders aren't work; a parent with none is left out.
+ */
+export function foldedSpans(items: readonly TimelineItem[]): Map<string, Span> {
+  const under = new Map<string, TimelineRowModel[]>();
+  for (const i of items) {
+    if (i.kind === "row" && i.foldedInto !== undefined) under.set(i.foldedInto, [...(under.get(i.foldedInto) ?? []), i]);
+  }
+  const out = new Map<string, Span>();
+  for (const [uid, rows] of under) {
+    const span = laneSpan(rows);
+    if (span) out.set(uid, span);
+  }
+  return out;
+}
+
+/**
  * What a row actually draws, for anchoring arrows: an epic with loaded children draws its
  * children's envelope; an epic without them, like a ghost, draws no bar, so it has no position.
  */
@@ -369,24 +533,32 @@ export const unobscuredWidth = (left: number, right: number, drawerLeft?: number
 
 type ArrowFlags = Partial<Readonly<{ violated: boolean; inCycle: boolean; critical: boolean; dimmed: boolean }>>;
 
+/** What a folded row is drawn as (see `mergeFoldedArrows`): its collapsed lane's line, or the parent row it folded into. */
+export type FoldEnd = Readonly<{ lane: string } | { row: string }>;
+
 /**
- * One arrow per pair of ends, where every row in a folded lane is the same end (`foldedLane`: row
- * uid -> its lane id, folded rows only): several tickets in a folded lane linked to one ticket would
- * otherwise draw overlapping arrows from the lane's line. The merged arrow is the first of its pair,
+ * One arrow per pair of ends, where every row folded into the same place is the same end
+ * (`folded`: row uid -> its folded lane, or the parent row it folded into; folded rows only), and
+ * a row folded into a parent is that parent: several tickets in a folded lane linked to one ticket
+ * would otherwise draw overlapping arrows from the lane's line. Arrows whose two ends became one
+ * (inside one folded lane, or between a parent and a row folded into it) are dropped. The merged arrow is the first of its pair,
  * carrying any warning the others had (a cycle, a late start, the critical path never hides behind
  * a plain arrow), cross-site if any of them is, and dimmed only if all of them were.
  */
 export function mergeFoldedArrows<A extends { edge: Readonly<{ source: string; target: string; crossSite?: boolean }> } & ArrowFlags>(
   arrows: readonly A[],
-  foldedLane: ReadonlyMap<string, string>,
+  folded: ReadonlyMap<string, FoldEnd>,
 ): A[] {
   const end = (uid: string): string => {
-    const lane = foldedLane.get(uid);
-    return lane === undefined ? `row:${uid}` : `lane:${lane}`;
+    const f = folded.get(uid);
+    // Can't run together, whatever the names.
+    return JSON.stringify(f === undefined ? ["row", uid] : "lane" in f ? ["lane", f.lane] : ["row", f.row]);
   };
   const merged = new Map<string, A>();
   for (const a of arrows) {
-    const key = JSON.stringify([end(a.edge.source), end(a.edge.target)]); // can't run together, whatever the names
+    const [from, to] = [end(a.edge.source), end(a.edge.target)];
+    if (from === to) continue;
+    const key = JSON.stringify([from, to]);
     const first = merged.get(key);
     merged.set(
       key,

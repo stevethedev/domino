@@ -335,6 +335,48 @@ describe("partial Jira data", () => {
   });
 });
 
+describe("parents", () => {
+  const under = (child: RawIssue, parentKey: string): RawIssue => {
+    child.fields.parent = { id: parentKey, key: parentKey, fields: { summary: parentKey } };
+    return child;
+  };
+  const node = (g: ReturnType<typeof buildGraph>, uid: string): ReturnType<typeof buildGraph>["nodes"][number] =>
+    defined(
+      g.nodes.find((n) => n.uid === uid),
+      uid,
+    );
+
+  it("records each issue's direct parent, loaded or not, and none for an issue without one or a ghost", () => {
+    const [story, sub, orphan, loose] = [
+      issue("CORE-1"),
+      under(issue("CORE-2"), "CORE-1"),
+      under(issue("CORE-3"), "CORE-99"),
+      issue("CORE-4"),
+    ];
+    link("1", BLOCKS, loose, issue("CORE-50"), { out: true, in: false });
+    const g = buildGraph({ sites: [A], data: [data("a", [story, sub, orphan, loose])] });
+    expect(node(g, "a:CORE-2").parentUid).toBe("a:CORE-1");
+    expect(node(g, "a:CORE-3").parentUid).toBe("a:CORE-99");
+    expect(node(g, "a:CORE-1").parentUid).toBeUndefined();
+    expect(node(g, "a:CORE-50")).toMatchObject({ ghost: true });
+    expect(node(g, "a:CORE-50").parentUid).toBeUndefined();
+  });
+
+  it("doesn't count the legacy Epic Link as a parent", () => {
+    const linked = issue("CORE-2");
+    linked.fields.customfield_10014 = "CORE-1";
+    const g = buildGraph({ sites: [A], data: [data("a", [issue("CORE-1"), linked])] });
+    expect(node(g, "a:CORE-2").parentUid).toBeUndefined();
+  });
+
+  it("resolves a parent named by a renamed repo's old key to the ticket loaded under the new one", () => {
+    const GH: SiteConfig = { ...site("gh"), kind: "github", baseUrl: "https://github.com", auth: { type: "githubToken", secretRef: "T" } };
+    const parent: RawIssue = { ...issue("acme/new#1"), aliases: ["acme/old#1"] };
+    const g = buildGraph({ sites: [GH], data: [data("gh", [parent, under(issue("acme/new#2"), "acme/old#1")])] });
+    expect(node(g, "gh:acme/new#2").parentUid).toBe("gh:acme/new#1");
+  });
+});
+
 describe("GitHub tickets", () => {
   it("carries the incomplete-links flag onto the node", () => {
     const GH: SiteConfig = { ...site("gh"), kind: "github", baseUrl: "https://github.com", auth: { type: "githubToken", secretRef: "T" } };
@@ -372,6 +414,14 @@ describe("several sites on one address", () => {
     const g = buildGraph({ sites: [WORK, HEDGE], data: [data("work", [web]), data("hedge", [hedge])] });
     expect(g.nodes.map((n) => n.uid).sort()).toEqual(["hedge:hedge-lang/hedge#7", "work:acme/web#1"]);
     expect(g.edges).toMatchObject([{ source: "work:acme/web#1", target: "hedge:hedge-lang/hedge#7", crossSite: true }]);
+  });
+
+  it("finds a parent on the site that covers it, as a link would", () => {
+    const parent = issue("hedge-lang/hedge#7");
+    const child = issue("acme/web#1");
+    child.fields.parent = { id: parent.key, key: parent.key, fields: { summary: parent.fields.summary } };
+    const g = buildGraph({ sites: [WORK, HEDGE], data: [data("work", [child]), data("hedge", [parent])] });
+    expect(g.nodes.find((n) => n.key === "acme/web#1")?.parentUid).toBe("hedge:hedge-lang/hedge#7");
   });
 
   it("draws a Jira link seen from two project sites on one instance once", () => {

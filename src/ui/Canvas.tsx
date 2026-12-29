@@ -1,7 +1,8 @@
 import { Background, Controls, getNodesBounds, MiniMap, Panel, ReactFlow, useReactFlow, useStoreApi, type Rect } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { blockingChain } from "../graph/analysis";
-import { collapseEpics, shownEdgeId } from "../graph/collapse";
+import { collapseAll } from "../graph/collapse";
+import { childrenByParent, descendantsOf } from "../graph/hierarchy";
 import { previewOf, type LinkPreview, type Move } from "../graph/traverse";
 import { emphasis, type Highlight, type HighlightScope, type Insights } from "../graph/insights";
 import {
@@ -24,7 +25,7 @@ import { LinkEdge, type LinkFlowEdge } from "./edges/LinkEdge";
 import { captureElement } from "./capture";
 import { ExportMenu } from "./ExportMenu";
 import { SortChip } from "./SortChip";
-import { COMPACT_BELOW_ZOOM, IssueCard, SiteGroup, type IssueFlowNode, type SiteGroupNode } from "./IssueCard";
+import { COMPACT_BELOW_ZOOM, IssueCard, SiteGroup, type IssueFlowNode, type IssueNodeData, type SiteGroupNode } from "./IssueCard";
 import { isOneOf } from "../lib/guards";
 import { prefersReducedMotion } from "../lib/motion";
 import { isInCycle } from "../graph/cycles";
@@ -111,6 +112,8 @@ export function Canvas({
   showSiteBadges,
   foldedEpics,
   onToggleEpic,
+  foldedParents,
+  onFoldedParents,
   selectedUid,
   onSelect,
   onTraverse,
@@ -129,6 +132,9 @@ export function Canvas({
   foldedEpics: ReadonlySet<string>;
   /** Folds or unfolds an epic's lane. */
   onToggleEpic: (epicUid: string) => void;
+  /** Parents folded over their sub-issues (shared with the Timeline's folded rows). */
+  foldedParents: ReadonlySet<string>;
+  onFoldedParents: (next: ReadonlySet<string>) => void;
   /** The issue open in the details panel, if any. */
   selectedUid: string | null;
   onSelect: (uid: string) => void;
@@ -219,10 +225,25 @@ export function Canvas({
   const fitInsights = useRef(insights);
   fitInsights.current = insights;
 
-  // Folded epics swap in a collapsed graph; everything below draws whichever graph is shown.
+  // Folded epics and parents swap in a collapsed graph; everything below draws whichever graph is shown.
   const collapsed = useMemo(
-    () => (foldedEpics.size > 0 ? collapseEpics(loaded, insights, foldedEpics) : null),
-    [foldedEpics, loaded, insights],
+    () => collapseAll(loaded, insights, foldedEpics, foldedParents),
+    [foldedEpics, foldedParents, loaded, insights],
+  );
+  /** Each loaded parent's sub-issues at any depth, for its fold control. */
+  const subIssueCounts = useMemo(() => {
+    const issues = loaded.nodes.filter((n) => !n.ghost);
+    const children = childrenByParent(issues);
+    return new Map([...children.keys()].map((uid) => [uid, descendantsOf(uid, children).length]));
+  }, [loaded.nodes]);
+  const setParentFolded = useCallback(
+    (uid: string, folded: boolean): void => {
+      const next = new Set(foldedParents);
+      if (folded) next.add(uid);
+      else next.delete(uid);
+      if (next.size !== foldedParents.size) onFoldedParents(next);
+    },
+    [foldedParents, onFoldedParents],
   );
   const graph = collapsed?.graph ?? loaded;
   const laneOf = useMemo(() => lanesFor(view.groupBy, insights), [view.groupBy, insights]);
@@ -318,9 +339,9 @@ export function Canvas({
     const e = emphasis(view.highlight, insights, view.highlightScope);
     if (!e || !collapsed) return e;
     const nodes = new Set([...e.nodes].map((u) => collapsed.shownAs.get(u) ?? u));
-    const edges = new Set(loaded.edges.filter((x) => e.edges.has(x.id)).flatMap((x) => shownEdgeId(x, collapsed.shownAs) ?? []));
+    const edges = new Set([...e.edges].flatMap((id) => collapsed.edgeShownAs.get(id) ?? []));
     return { nodes, edges };
-  }, [view.highlight, view.highlightScope, insights, collapsed, loaded.edges]);
+  }, [view.highlight, view.highlightScope, insights, collapsed]);
   const chain = useMemo(() => (hovered ? blockingChain(graph, hovered) : null), [graph, hovered]);
   const byUid = useMemo(() => new Map(graph.nodes.map((n) => [n.uid, n])), [graph]);
   const cycleNodes = useMemo(() => new Set(graph.cycles.flat()), [graph]);
@@ -339,6 +360,17 @@ export function Canvas({
     };
     const selectEpic = (epicUid: string) => (): void => {
       onSelect(epicUid);
+    };
+    const foldOf = (n: GraphNode): IssueNodeData["fold"] => {
+      const subIssues = n.rollup ? 0 : (subIssueCounts.get(n.uid) ?? 0);
+      return subIssues > 0
+        ? {
+            subIssues,
+            onFold: (): void => {
+              setParentFolded(n.uid, true);
+            },
+          }
+        : undefined;
     };
     const groups: SiteGroupNode[] = layout.groups.map((g) => ({
       id: g.id,
@@ -403,7 +435,14 @@ export function Canvas({
             onHover: setHovered,
             onTraverse,
             preview: previewOf(linkPreview, n.uid),
-            onExpand: n.rollup ? toggleEpic(n.rollup.epicUid) : undefined,
+            onExpand: n.rollup?.parent
+              ? (): void => {
+                  setParentFolded(n.uid, false);
+                }
+              : n.rollup
+                ? toggleEpic(n.rollup.epicUid)
+                : undefined,
+            fold: foldOf(n),
             stale,
             tabbable: n.uid === tabStop,
             inCycle: isInCycle(n, cycleNodes, loadedCycleNodes),
@@ -425,6 +464,8 @@ export function Canvas({
     view.highlight,
     foldedEpics,
     onToggleEpic,
+    subIssueCounts,
+    setParentFolded,
     selectedUid,
     onSelect,
     onTraverse,

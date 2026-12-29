@@ -4,7 +4,7 @@ import type { GraphNode } from "../types";
 
 const card = (uid: string, members?: string[]): Pick<GraphNode, "uid" | "rollup"> => ({
   uid,
-  rollup: members && { epicUid: uid, members, done: 0, blocked: 0, aging: 0 },
+  rollup: members && { epicUid: uid, members, memberNodes: [], done: 0, blocked: 0, aging: 0 },
 });
 
 describe("isInCycle", () => {

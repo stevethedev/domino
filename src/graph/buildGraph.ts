@@ -235,6 +235,19 @@ export function buildGraph({ sites, data }: BuildInput): Graph {
     const ours = uidOf(siteId, getOrThrow(nodes, theirs).key);
     return nodes.has(ours) ? ours : theirs;
   };
+  /** The site a key a ticket on `site` names belongs to, as a link's other end: `site` itself for a key it has a ticket under. */
+  const siteNamedFrom = (site: SiteConfig, key: string): SiteConfig =>
+    canonical.has(uidOf(site.id, key)) ? site : linkedSite(site, key, sites);
+  // A parent is found like a link's other end: on the site covering it, under the key it's loaded as.
+  for (const d of data) {
+    const site = siteById.get(d.siteId);
+    if (!site) continue;
+    for (const issue of d.issues) {
+      const parentKey = issue.fields.parent?.key;
+      const node = nodes.get(uidOf(site.id, issue.key));
+      if (parentKey && node) node.parentUid = resolveOnAddress(siteNamedFrom(site, parentKey).id, parentKey);
+    }
+  }
   const addGhost = (g: GraphNode): void => {
     if (!nodes.has(g.uid) && !ghosts.has(g.uid) && !canonical.has(g.uid)) ghosts.set(g.uid, g);
   };
@@ -259,7 +272,7 @@ export function buildGraph({ sites, data }: BuildInput): Graph {
         const other = link.outwardIssue ?? link.inwardIssue;
         if (!other) continue;
         // A key this site already has a ticket under (a renamed repo's old one) stays here, whatever its owner.
-        const otherSite = canonical.has(uidOf(site.id, other.key)) ? site : linkedSite(site, other.key, sites);
+        const otherSite = siteNamedFrom(site, other.key);
         const otherUid = resolveOnAddress(otherSite.id, other.key);
         if (otherUid === self) continue; // a renamed ticket's link to its own old key
         // A key that resolved to a ticket loaded under another one needs no placeholder.
