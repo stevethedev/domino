@@ -77,7 +77,7 @@ import { LoadingMessage, LoadPill, useDelayed, useInert } from "./ui/LoadStatus"
 import { ScopeInputs } from "./ui/ScopeInputs";
 import { SavedViewsMenu } from "./ui/SavedViewsMenu";
 import { SiteSelector } from "./ui/SiteSelector";
-import { FOLD_MS, foldedRows, localToday, withFoldedEnds } from "./ui/timeline/timelineLayout";
+import { FOLD_MS, foldedRows, laneParents, localToday, withFoldedEnds } from "./ui/timeline/timelineLayout";
 import { isViewMode, ViewToggle, type ViewMode } from "./ui/ViewToggle";
 import { screenLayout } from "./ui/traverseLayout";
 import { typesText } from "./ui/typesText";
@@ -483,9 +483,14 @@ function Shell(): ReactElement {
       clearTimeout(timer);
     };
   }, [pendingFocus]);
-  /** Unfolds the parents hiding `uid` (in either view), if any; true when there were some. */
+  /**
+   * Unfolds the parents hiding `uid` in the current view, if any; true when there were some. The
+   * Timeline nests only within a lane, so there only a parent row in its lane hides it.
+   */
   const unfoldParentsOf = (uid: string): boolean => {
-    const next = unfoldedToShow(uid, collapsedParents, (u) => nodesByUid.get(u)?.parentUid);
+    const timelineParents = viewMode === "timeline" ? laneParents(graph.nodes, lanesFor(view.groupBy, insights)) : null;
+    const parentOf = (u: string): string | undefined => (timelineParents ? timelineParents.get(u) : nodesByUid.get(u)?.parentUid);
+    const next = unfoldedToShow(uid, collapsedParents, parentOf);
     if (next) setCollapsedParents(next);
     return next !== null;
   };
@@ -661,10 +666,10 @@ function Shell(): ReactElement {
       document.removeEventListener("focusout", onFocusOut);
     };
   }, []);
-  // A new picture (filters, folded epics, view) moves the cards: drop the preview until focus moves.
+  // A new picture (filters, folded epics or parents, view) moves the cards: drop the preview until focus moves.
   useEffect(() => {
     setPreview(null);
-  }, [drawnGraph, filters, viewMode]);
+  }, [drawnGraph, filters, viewMode, collapsedParents]);
   /**
    * An issue the issue filters keep off screen (filtered itself, or a ghost whose only links go to
    * filtered issues) is revealed by clearing them first, as collapsed lanes are expanded.

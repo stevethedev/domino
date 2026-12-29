@@ -66,10 +66,27 @@ describe("visibleSubgraph with issue filters", () => {
 
   it("filters a folded parent by its own fields, but never an epic-map summary card", () => {
     const parent = graph.nodes[0];
-    const rollup = { epicUid: parent.uid, members: [], done: 0, blocked: 0, aging: 0 };
+    const rollup = { epicUid: parent.uid, members: [], memberNodes: [], done: 0, blocked: 0, aging: 0 };
     const hideType = { ...NO_ISSUE_FILTERS, hiddenTypes: [parent.issueType] };
     expect(passesIssueFilters({ ...parent, rollup: { ...rollup, parent: true } }, hideType)).toBe(false);
     expect(passesIssueFilters({ ...parent, rollup }, hideType)).toBe(true);
+  });
+
+  it("keeps a folded parent that fails the filters when an issue folded into it passes them", () => {
+    const parent = graph.nodes[0];
+    const child = { ...parent, uid: "a:C-1", issueType: "Sub-task" };
+    const rollup = {
+      epicUid: parent.uid,
+      parent: true as const,
+      members: [child.uid],
+      memberNodes: [child],
+      done: 0,
+      blocked: 0,
+      aging: 0,
+    };
+    const hideType = { ...NO_ISSUE_FILTERS, hiddenTypes: [parent.issueType] };
+    expect(passesIssueFilters({ ...parent, rollup }, hideType)).toBe(true);
+    expect(passesIssueFilters({ ...parent, rollup }, { ...hideType, hiddenTypes: [parent.issueType, "Sub-task"] })).toBe(false);
   });
 });
 

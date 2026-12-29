@@ -54,9 +54,7 @@ export function collapseEpics(graph: Graph, insights: Insights, collapsed: Reado
     const rollup: EpicRollup = {
       epicUid,
       members: ms.map((m) => m.uid),
-      done: ms.filter((m) => m.statusCategory === "done").length,
-      blocked: ms.filter((m) => insights.blocked.has(m.uid)).length,
-      aging: ms.filter((m) => insights.aging.has(m.uid)).length,
+      ...counts(ms, insights),
     };
     // With no loaded children, the epic's own status is the best signal.
     const category = ms.length ? rollupCategory(ms) : (epic?.statusCategory ?? "todo");
@@ -75,6 +73,8 @@ export function collapseEpics(graph: Graph, insights: Insights, collapsed: Reado
       url: ref.url,
       ghost: false,
       epic: ref,
+      // So a folded parent of the epic (an Initiative) still folds it in.
+      ...(epic?.parentUid === undefined ? {} : { parentUid: epic.parentUid }),
       rollup,
     };
   });
@@ -153,17 +153,23 @@ export function collapseParents(graph: Graph, insights: Insights, collapsed: Rea
     if (into.has(n.uid)) return [];
     const ms = members.get(n.uid);
     if (!ms) return [n];
-    const rollup: EpicRollup = {
-      epicUid: n.uid,
-      parent: true,
-      members: ms.map((m) => m.uid),
-      done: ms.filter((m) => m.statusCategory === "done").length,
-      blocked: ms.filter((m) => insights.blocked.has(m.uid)).length,
-      aging: ms.filter((m) => insights.aging.has(m.uid)).length,
-    };
+    // A folded epic's summary stands for the epic and its issues.
+    const uids = ms.flatMap((m) => (m.rollup ? [m.rollup.epicUid, ...m.rollup.members] : [m.uid]));
+    const issues = ms.flatMap((m) => (m.rollup ? m.rollup.memberNodes : [m]));
+    const rollup: EpicRollup = { epicUid: n.uid, parent: true, members: uids, ...counts(issues, insights) };
     return [{ ...n, rollup }];
   });
   return { ...foldEdges(graph, nodes, shownAs), shownAs };
+}
+
+/** A rollup's tallies over the loaded issues it stands for. */
+function counts(issues: readonly GraphNode[], insights: Insights): Pick<EpicRollup, "memberNodes" | "done" | "blocked" | "aging"> {
+  return {
+    memberNodes: issues,
+    done: issues.filter((m) => m.statusCategory === "done").length,
+    blocked: issues.filter((m) => insights.blocked.has(m.uid)).length,
+    aging: issues.filter((m) => insights.aging.has(m.uid)).length,
+  };
 }
 
 /** Epic folds, then parent folds on what they leave: one graph, and where each loaded issue ends up. */

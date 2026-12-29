@@ -168,8 +168,9 @@ type TreeRow<R> = Readonly<{ row: R; depth: number; children: number; ancestors:
  * parent here (the lane already stands for it). A parent cycle is broken as `acyclicParents` breaks it.
  */
 export function treeOrder<R extends { node: GraphNode }>(rows: readonly R[], laneEpicUid?: string): TreeRow<R>[] {
-  const parent = acyclicParents(
-    rows.map((r) => (r.node.parentUid === laneEpicUid ? { uid: r.node.uid } : { uid: r.node.uid, parentUid: r.node.parentUid })),
+  const parent = parentsInLane(
+    rows.map((r) => r.node),
+    laneEpicUid,
   );
   const kids = new Map<string, R[]>();
   for (const r of rows) {
@@ -189,6 +190,25 @@ export function treeOrder<R extends { node: GraphNode }>(rows: readonly R[], lan
   return out;
 }
 
+/** Each of a lane's rows' parent among its rows (see `treeOrder`): never the lane's own epic. */
+const parentsInLane = (nodes: readonly GraphNode[], laneEpicUid: string | undefined): Map<string, string> =>
+  acyclicParents(nodes.map((n) => (n.parentUid === laneEpicUid ? { uid: n.uid } : { uid: n.uid, parentUid: n.parentUid })));
+
+/** `nodes` grouped into their lanes (one lane when there are none), in first-seen order. */
+function byLane(nodes: readonly GraphNode[], laneOf: LaneFn | undefined): { lane: Lane; nodes: GraphNode[] }[] {
+  const lanes = new Map<string, { lane: Lane; nodes: GraphNode[] }>();
+  for (const node of nodes) {
+    const lane = laneOf?.(node) ?? { id: "all", label: "" };
+    lanes.set(lane.id, { lane, nodes: [...(lanes.get(lane.id)?.nodes ?? []), node] });
+  }
+  return [...lanes.values()];
+}
+
+/** Each row's parent row as the timeline nests them: within its lane, never an epic lane's own epic. */
+export function laneParents(nodes: readonly GraphNode[], laneOf: LaneFn | undefined): Map<string, string> {
+  return new Map(byLane(nodes, laneOf).flatMap(({ lane, nodes: rows }) => [...parentsInLane(rows, lane.epicUid)]));
+}
+
 /**
  * Each row the timeline hides inside a collapsed parent -> the outermost collapsed parent it folds
  * into, nesting as `layoutRows` does (within a lane, never under an epic lane's own epic). Rows in
@@ -201,14 +221,11 @@ export function foldedRows(
 ): Map<string, string> {
   const out = new Map<string, string>();
   if (collapsedParents.size === 0) return out;
-  const lanes = new Map<string, { lane: Lane; rows: { node: GraphNode }[] }>();
-  for (const node of nodes) {
-    const lane = laneOf?.(node) ?? { id: "all", label: "" };
-    const group = lanes.get(lane.id) ?? { lane, rows: [] };
-    lanes.set(lane.id, { lane, rows: [...group.rows, { node }] });
-  }
-  for (const { lane, rows } of lanes.values()) {
-    for (const { row, ancestors } of treeOrder(rows, lane.epicUid)) {
+  for (const { lane, nodes: rows } of byLane(nodes, laneOf)) {
+    for (const { row, ancestors } of treeOrder(
+      rows.map((node) => ({ node })),
+      lane.epicUid,
+    )) {
       const into = outermostCollapsed(ancestors, collapsedParents);
       if (into !== undefined) out.set(row.node.uid, into);
     }

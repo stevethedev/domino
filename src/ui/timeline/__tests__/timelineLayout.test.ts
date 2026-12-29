@@ -6,6 +6,7 @@ import type { Lane } from "../../../graph/layout";
 import { ticketComparator } from "../../../graph/sort";
 import {
   foldedRows,
+  laneParents,
   foldedSpans,
   withFoldedEnds,
   foldStop,
@@ -198,6 +199,23 @@ describe("foldedRows", () => {
     );
     const epicLane = (): Lane => ({ id: "epic:p", label: "P", epicUid: "p" });
     expect(foldedRows(nodes, epicLane, new Set(["p", "c"]))).toEqual(new Map([["g", "c"]]));
+  });
+});
+
+describe("laneParents", () => {
+  const child = (uid: string, parentUid: string): GraphNode => ({ ...node(uid), parentUid });
+  const nodes = [node("p"), child("c", "p"), child("far", "p")];
+
+  it("gives each row its parent row in the same lane only, never an epic lane's own epic", () => {
+    expect(laneParents(nodes, undefined)).toEqual(
+      new Map([
+        ["c", "p"],
+        ["far", "p"],
+      ]),
+    );
+    const byLane = (n: GraphNode): Lane => ({ id: n.uid === "far" ? "other" : "main", label: "" });
+    expect(laneParents(nodes, byLane)).toEqual(new Map([["c", "p"]]));
+    expect(laneParents(nodes, () => ({ id: "epic:p", label: "P", epicUid: "p" }))).toEqual(new Map());
   });
 });
 

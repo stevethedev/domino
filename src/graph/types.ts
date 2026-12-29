@@ -76,6 +76,8 @@ export type EpicRollup = {
   parent?: true;
   /** In-scope member issues (not the epic or parent itself). */
   members: readonly string[];
+  /** The loaded issues it counts (`done`, `blocked`, `aging`): its members, an epic summary's own members in place of it. */
+  memberNodes: readonly GraphNode[];
   done: number;
   blocked: number;
   aging: number;

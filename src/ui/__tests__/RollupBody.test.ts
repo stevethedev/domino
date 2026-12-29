@@ -19,7 +19,7 @@ const node: GraphNode = {
 
 describe("RollupBody", () => {
   it("splits a GitHub key like an ordinary card, so a long repository shortens and the number stays", () => {
-    const rollup = { epicUid: node.uid, parent: true as const, members: ["gh:x#1"], done: 0, blocked: 0, aging: 0 };
+    const rollup = { epicUid: node.uid, parent: true as const, members: ["gh:x#1"], memberNodes: [], done: 0, blocked: 0, aging: 0 };
     const out = renderToStaticMarkup(createElement(RollupBody, { node, rollup, compact: false, inCycle: false, highlight: null }));
     expect(out).toContain('<span class="card-key-repo">a-long-organisation-name/a-long-repository-name</span>');
     expect(out).toContain('<span class="card-key-number">#123</span>');

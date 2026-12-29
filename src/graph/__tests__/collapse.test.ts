@@ -229,4 +229,21 @@ describe("collapseAll", () => {
     );
     expect(c.edgeShownAs.get(original.id)).toBe(edge.id);
   });
+
+  it("folds a folded epic's summary into its own folded parent, counting the epic's issues", () => {
+    const init = issue("I-1");
+    init.fields.issuetype = { name: "Initiative", hierarchyLevel: 2 };
+    const epic = inEpic("E-1", init);
+    epic.fields.issuetype = { name: "Epic", hierarchyLevel: 1 };
+    const story = inEpic("S-1", epic, "done");
+    const g = buildGraph({ sites: [A], data: [data("a", [init, epic, story])] });
+    const c = defined(collapseAll(g, computeInsights(g), new Set(["a:E-1"]), new Set(["a:I-1"])), "collapsed");
+    expect(c.graph.nodes.map((n) => n.uid)).toEqual(["a:I-1"]);
+    expect(c.shownAs.get("a:S-1")).toBe("a:I-1");
+    expect(c.shownAs.get("a:E-1")).toBe("a:I-1");
+    const rollup = defined(c.graph.nodes[0].rollup, "rollup");
+    expect([...rollup.members].sort()).toEqual(["a:E-1", "a:S-1"]);
+    expect(rollup.done).toBe(1);
+    expect(rollup.memberNodes.map((n) => n.uid)).toEqual(["a:S-1"]);
+  });
 });

@@ -74,7 +74,7 @@ describe("rollupLabel", () => {
     url: "",
     ghost: false,
   };
-  const rollup = { epicUid: epic.uid, members: ["a:CORE-2", "a:CORE-3"], done: 0, blocked: 0, aging: 0 };
+  const rollup = { epicUid: epic.uid, members: ["a:CORE-2", "a:CORE-3"], memberNodes: [], done: 0, blocked: 0, aging: 0 };
 
   // The epic itself can be what matched (it folds into its own summary), even with no tickets loaded.
   it("says which highlight lit up a folded epic, not only by its ring, without claiming it's the tickets", () => {

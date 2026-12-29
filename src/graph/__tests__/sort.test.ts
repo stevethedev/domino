@@ -138,7 +138,9 @@ describe("orderWithSummaries", () => {
   it("sorts a folded epic's summary card as its best member", () => {
     const high = node("E-1", { priority: { name: "Highest", rank: 0 } });
     const low = node("E-2", { priority: { name: "Low", rank: 3 } });
-    const summary = node("EPIC-1", { rollup: { epicUid: "a:EPIC-1", members: [low.uid, high.uid], done: 0, blocked: 0, aging: 0 } });
+    const summary = node("EPIC-1", {
+      rollup: { epicUid: "a:EPIC-1", members: [low.uid, high.uid], memberNodes: [], done: 0, blocked: 0, aging: 0 },
+    });
     const medium = node("M-1", { priority: { name: "Medium", rank: 2 } });
     const compare = ticketComparator({ key: "priority", reversed: false }, ctx());
     if (!compare) throw new Error("expected a comparator");

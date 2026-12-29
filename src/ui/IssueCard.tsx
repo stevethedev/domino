@@ -361,21 +361,43 @@ export function BlockersBadge({ count }: { count: number }): ReactElement {
   );
 }
 
+type SubIssueFold = NonNullable<IssueNodeData["fold"]>;
+
+/** A parent card's "⊖ N": folds its sub-issues into it. Not a button of its own: the card is one (and takes - instead). */
+function FoldControl({ fold }: { fold: SubIssueFold }): ReactElement {
+  return (
+    <span
+      className="card-fold"
+      aria-hidden="true"
+      title={`Fold ${fold.subIssues} ${fold.subIssues === 1 ? "sub-issue" : "sub-issues"} into this card (−)`}
+      onClick={(e) => {
+        e.stopPropagation();
+        fold.onFold();
+      }}
+    >
+      ⊖ {fold.subIssues}
+    </span>
+  );
+}
+
 /** Zoomed-out card: key, status and blockers only, large enough to read at a glance. */
-function CompactBody({
+export function CompactBody({
   node,
   statusText,
   badges,
+  fold,
 }: {
   node: GraphNode;
   statusText: string;
   badges: readonly (Badge | false | undefined)[];
+  fold?: SubIssueFold;
 }): ReactElement {
   return (
     <>
       <div className="card-row1">
         <TypeIcon type={node.issueType} />
         <CardKey ticketKey={node.key} />
+        {fold && <FoldControl fold={fold} />}
       </div>
       <div className="card-row3">
         <span className={`pill pill-${node.statusCategory}`} title={statusText}>
@@ -501,7 +523,7 @@ export const IssueCard = memo(function IssueCard({ data }: NodeProps<IssueFlowNo
       {n.rollup ? (
         <RollupBody node={n} rollup={n.rollup} compact={compact} inCycle={inCycle ?? false} highlight={highlight} />
       ) : compact ? (
-        <CompactBody node={n} statusText={statusText} badges={badges} />
+        <CompactBody node={n} statusText={statusText} badges={badges} {...(fold ? { fold } : {})} />
       ) : (
         <>
           <div className="card-row1">
@@ -537,20 +559,7 @@ export const IssueCard = memo(function IssueCard({ data }: NodeProps<IssueFlowNo
               </>
             )}
             <CappedBadges badges={badges} />
-            {fold && (
-              // Not a button of its own: the card is one (and takes - instead).
-              <span
-                className="card-fold"
-                aria-hidden="true"
-                title={`Fold ${fold.subIssues} ${fold.subIssues === 1 ? "sub-issue" : "sub-issues"} into this card (−)`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  fold.onFold();
-                }}
-              >
-                ⊖ {fold.subIssues}
-              </span>
-            )}
+            {fold && <FoldControl fold={fold} />}
           </div>
         </>
       )}
