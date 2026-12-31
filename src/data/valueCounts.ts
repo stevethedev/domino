@@ -130,7 +130,9 @@ function gitHubClause(field: CountField, value: string, withStatuses: boolean): 
       // which `is:pr` would leave out), so no type is exact.
       return null;
     case "priority":
-      return value === NO_PRIORITY ? { add: "" } : "none";
+      // An issue's priority is an organization's issue field, which Domino finds by name
+      // (toRaw.ts); search can't match that rule, so no priority is exact.
+      return null;
     case "assignee":
       // The filters look at a ticket's first assignee; `assignee:` would match any of them.
       return null;

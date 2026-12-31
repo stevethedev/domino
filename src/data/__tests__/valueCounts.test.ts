@@ -55,8 +55,9 @@ describe("valueClause", () => {
     // An issue can have a type of its own named "Pull request", which the filter shows with them and `is:pr` leaves out.
     expect(valueClause("type", "Pull request", "github")).toBeNull();
     expect(valueClause("type", "Issue", "github")).toBeNull();
-    expect(valueClause("priority", NO_PRIORITY, "github")).toEqual({ add: "" });
-    expect(valueClause("priority", "High", "github")).toBe("none");
+    // Priorities come from issue fields, found by name: search can't say which ticket has one.
+    expect(valueClause("priority", NO_PRIORITY, "github")).toBeNull();
+    expect(valueClause("priority", "High", "github")).toBeNull();
     expect(valueClause("assignee", "Ada", "github")).toBeNull();
   });
 

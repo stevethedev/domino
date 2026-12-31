@@ -1,7 +1,7 @@
 import type { SiteConfig } from "../config/types";
 import type { OverCapCount } from "../data/MultiSiteLoader";
 import type { GraphNode } from "../graph/types";
-import { hasIssueFilters, passesIssueFilters, type IssueFilters } from "../graph/visible";
+import { hasIssueFilters, HIDDEN_LISTS, passesIssueFilters, type IssueFilters } from "../graph/visible";
 
 /** Why no site is loading: there are none, they're all turned off, or none is selected in Sites. */
 export function noSitesShown(sites: readonly SiteConfig[]): "none" | "all off" | "none selected" {
@@ -38,14 +38,6 @@ export type Narrowing =
  * over), or past the overview limit (`more` on a `nodes` count means the links, not the search).
  */
 export const isCutShort = (over: OverCapCount): boolean => over.short === true || (over.counted === "matches" && over.more);
-
-const HIDDEN_LISTS = [
-  "hiddenCategories",
-  "hiddenStatuses",
-  "hiddenTypes",
-  "hiddenAssignees",
-  "hiddenPriorities",
-] as const satisfies readonly (keyof IssueFilters)[];
 
 /** Whether `filters` show a ticket `searched` hid: one the search they narrowed left out. */
 const showsMoreThan = (filters: IssueFilters, searched: IssueFilters): boolean =>

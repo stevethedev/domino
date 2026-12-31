@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { RawIssue } from "../../data/jiraTypes";
 import { buildGraph } from "../buildGraph";
-import { NO_ISSUE_FILTERS, NO_PRIORITY, passesIssueFilters, UNASSIGNED, visibleSubgraph, type ViewFilters } from "../visible";
+import type { Release } from "../types";
+import {
+  NO_ISSUE_FILTERS,
+  NO_PRIORITY,
+  NO_RELEASE,
+  NO_REPORTER,
+  passesIssueFilters,
+  projectOf,
+  UNASSIGNED,
+  visibleSubgraph,
+  type ViewFilters,
+} from "../visible";
 import { BLOCKS, data, issue, link, site } from "./helpers";
 
 const LINKS = { blocks: true, relates: true, duplicates: true, crossSite: true, hideImplied: false };
@@ -62,6 +73,41 @@ describe("visibleSubgraph with issue filters", () => {
     const ghost = graph.nodes.find((n) => n.ghost);
     expect(ghost && passesIssueFilters(ghost, { ...NO_ISSUE_FILTERS, hiddenAssignees: [UNASSIGNED] })).toBe(true);
     expect(ghost && passesIssueFilters(ghost, { ...NO_ISSUE_FILTERS, hiddenPriorities: [NO_PRIORITY] })).toBe(true);
+  });
+
+  it("hides by reporter, with no reporter as its own entry", () => {
+    const loaded = graph.nodes.filter((n) => !n.ghost);
+    const [ana, none] = [{ ...loaded[0], reporterName: "Ana" }, loaded[1]];
+    expect(passesIssueFilters(ana, { ...NO_ISSUE_FILTERS, hiddenReporters: ["Ana"] })).toBe(false);
+    expect(passesIssueFilters(none, { ...NO_ISSUE_FILTERS, hiddenReporters: ["Ana"] })).toBe(true);
+    expect(passesIssueFilters(none, { ...NO_ISSUE_FILTERS, hiddenReporters: [NO_REPORTER] })).toBe(false);
+  });
+
+  it("hides by release only when every release an issue is in is hidden, with no release as its own entry", () => {
+    const base = graph.nodes.filter((n) => !n.ghost)[0];
+    const release = (name: string): Release => ({ uid: `a:version:${name}`, siteId: "a", name, released: false });
+    const both = { ...base, releases: [release("1.0"), release("1.1")] };
+    expect(passesIssueFilters(both, { ...NO_ISSUE_FILTERS, hiddenReleases: ["1.0"] })).toBe(true);
+    expect(passesIssueFilters(both, { ...NO_ISSUE_FILTERS, hiddenReleases: ["1.0", "1.1"] })).toBe(false);
+    expect(passesIssueFilters(both, { ...NO_ISSUE_FILTERS, hiddenReleases: [NO_RELEASE] })).toBe(true);
+    expect(passesIssueFilters(base, { ...NO_ISSUE_FILTERS, hiddenReleases: [NO_RELEASE] })).toBe(false);
+  });
+
+  it("hides by project, ghosts included (their key says which)", () => {
+    expect(keys({ hiddenProjects: ["X"] })).toEqual(["A-1", "A-2", "A-3"]);
+    expect(keys({ hiddenProjects: ["A"] })).toEqual([]);
+  });
+
+  it("reads a Jira key's project and a GitHub key's repository", () => {
+    expect(projectOf("CORE-12")).toBe("CORE");
+    expect(projectOf("MY_PROJ-3")).toBe("MY_PROJ");
+    expect(projectOf("acme/web-app#12")).toBe("acme/web-app");
+  });
+
+  it("applies reporter and release filters only to loaded issues", () => {
+    const ghost = graph.nodes.find((n) => n.ghost);
+    expect(ghost && passesIssueFilters(ghost, { ...NO_ISSUE_FILTERS, hiddenReporters: [NO_REPORTER] })).toBe(true);
+    expect(ghost && passesIssueFilters(ghost, { ...NO_ISSUE_FILTERS, hiddenReleases: [NO_RELEASE] })).toBe(true);
   });
 
   it("filters a folded parent by its own fields, but never an epic-map summary card", () => {

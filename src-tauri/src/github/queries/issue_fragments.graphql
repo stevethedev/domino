@@ -12,6 +12,46 @@ fragment IssueStatus on Issue {
   }
 }
 
+# An issue's organization-level issue fields: Domino reads a Priority single-select, an Effort (or
+# Estimate, Story points) number and a Target date (or Due date) by name (src/data/github/toRaw.ts).
+# Its own fragment, like IssueStatus, for servers without them. Each single-select brings its
+# options, whose `priority` is their order.
+fragment IssueFieldValues on Issue {
+  issueFieldValues(first: 20) {
+    nodes {
+      __typename
+      ... on IssueFieldSingleSelectValue {
+        name
+        field {
+          ... on IssueFieldSingleSelect {
+            name
+            options {
+              name
+              priority
+            }
+          }
+        }
+      }
+      ... on IssueFieldNumberValue {
+        value
+        field {
+          ... on IssueFieldNumber {
+            name
+          }
+        }
+      }
+      ... on IssueFieldDateValue {
+        value
+        field {
+          ... on IssueFieldDate {
+            name
+          }
+        }
+      }
+    }
+  }
+}
+
 fragment LinkedIssue on Issue {
   __typename
   number
@@ -103,6 +143,7 @@ fragment IssueTicket on Issue {
   issueType {
     name
   }
+  ...IssueFieldValues
   parent {
     ...LinkedIssue
     parent {

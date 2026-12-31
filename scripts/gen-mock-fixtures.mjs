@@ -404,7 +404,13 @@ const GH_ITEMS = [
     "Checkout v2 web rollout",
     "dana",
     "dana",
-    { type: "Feature", milestone: true, created: -12, status: ["In progress", "started"] },
+    {
+      type: "Feature",
+      milestone: true,
+      created: -12,
+      status: ["In progress", "started"],
+      fields: { priority: "High", target: 10 },
+    },
   ],
   [
     "acme/web#31",
@@ -413,7 +419,7 @@ const GH_ITEMS = [
     "Card form redesign",
     "dana",
     "jonas",
-    { type: "Task", milestone: true, created: -9, status: ["In review", "started"] },
+    { type: "Task", milestone: true, created: -9, status: ["In review", "started"], fields: { priority: "Urgent", effort: 5, target: 6 } },
   ],
   [
     "acme/web#32",
@@ -435,6 +441,7 @@ const GH_ITEMS = [
       type: "Task",
       created: -6,
       status: ["Backlog", "backlog"],
+      fields: { priority: "Urgent", effort: 3 },
       body: `Needed by the checkout work in [CORE-11](${SITES.acme}/browse/CORE-11) before the web form can ship.`,
     },
   ],
@@ -446,7 +453,7 @@ const GH_ITEMS = [
     "Card form: field layout",
     "dana",
     "jonas",
-    { type: "Task", milestone: true, created: -8, status: ["In progress", "started"] },
+    { type: "Task", milestone: true, created: -8, status: ["In progress", "started"], fields: { priority: "Medium", effort: 2 } },
   ],
   [
     "acme/web#34",
@@ -455,7 +462,7 @@ const GH_ITEMS = [
     "Card form: error states",
     "dana",
     "jonas",
-    { type: "Task", milestone: true, created: -8, status: ["Todo", "planned"] },
+    { type: "Task", milestone: true, created: -8, status: ["Todo", "planned"], fields: { priority: "Low", effort: 1 } },
   ],
   ["acme/api#15", "issue", "not_planned", "Keep accepting v1 card tokens", "priya", null, { type: "Bug", created: -20, closed: -5 }],
   ["acme/web#42", "pr", "merged", "Saved cards UI", "priya", "priya", { milestone: true, created: -4, closed: -1 }],
@@ -504,6 +511,19 @@ const ghLinked = (key) => {
   const status = extra.status ? { name: extra.status[0], category: { key: extra.status[1], state: issueState } } : null;
   return { __typename: "Issue", ...base, state: issueState, stateReason: closed ? state.toUpperCase() : null, status };
 };
+// The organization's issue fields, as GitHub sets them up: Priority, Effort and Target date.
+const GH_PRIORITY_OPTIONS = ["Urgent", "High", "Medium", "Low"].map((name, i) => ({ name, priority: i + 1 }));
+const ghIssueFields = ({ priority, effort, target } = {}) => ({
+  nodes: [
+    ...(priority
+      ? [{ __typename: "IssueFieldSingleSelectValue", name: priority, field: { name: "Priority", options: GH_PRIORITY_OPTIONS } }]
+      : []),
+    ...(effort === undefined ? [] : [{ __typename: "IssueFieldNumberValue", value: effort, field: { name: "Effort" } }]),
+    ...(target === undefined
+      ? []
+      : [{ __typename: "IssueFieldDateValue", value: at(target, 0).toISOString().slice(0, 10), field: { name: "Target date" } }]),
+  ],
+});
 const crossRef = (source, willCloseTarget) => ({ __typename: "CrossReferencedEvent", willCloseTarget, source: ghLinked(source) });
 
 function ghNode([key, kind, state, title, author, assignee, extra]) {
@@ -552,6 +572,7 @@ function ghNode([key, kind, state, title, author, assignee, extra]) {
     stateReason: linked.stateReason,
     status: linked.status,
     issueType: { name: extra.type },
+    issueFieldValues: ghIssueFields(extra.fields),
     // `parent.parent` only says whether the parent is a sub-issue itself (see issue_fragments.graphql).
     parent: parent ? { ...ghLinked(parent), parent: GH_SUB_ISSUES.some(([, c]) => c === parent) ? { id: "parent" } : null } : null,
     subIssuesSummary: { total: GH_SUB_ISSUES.filter(([p]) => p === key).length },

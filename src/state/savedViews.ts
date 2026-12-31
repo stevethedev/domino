@@ -82,6 +82,9 @@ function parseIssueFilters(raw: unknown): IssueFilters {
     hiddenTypes: strings(r.hiddenTypes),
     hiddenAssignees: strings(r.hiddenAssignees),
     hiddenPriorities: strings(r.hiddenPriorities),
+    hiddenReporters: strings(r.hiddenReporters),
+    hiddenReleases: strings(r.hiddenReleases),
+    hiddenProjects: strings(r.hiddenProjects),
   };
 }
 

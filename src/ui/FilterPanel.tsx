@@ -7,7 +7,11 @@ import {
   hasIssueFilters,
   NO_ISSUE_FILTERS,
   NO_PRIORITY,
+  NO_RELEASE,
+  NO_REPORTER,
   passesIssueFilters,
+  projectOf,
+  releaseNamesOf,
   UNASSIGNED,
   type IssueFilters,
   type LinkFilters,
@@ -84,6 +88,9 @@ type Option = [value: string, count: number | null];
 /** Counting a menu's values on the whole query: asked for each time the menu opens. */
 type Counting = Readonly<{ counts: ValueCounts | undefined; estimated: boolean; onOpen: (values: string[]) => void }>;
 
+/** Counting that never asks the sites, so every count is the tickets searched's, marked as at least that many. */
+const SEARCHED_ONLY: Counting = { counts: {}, estimated: false, onOpen: () => {} };
+
 /** The options, then the values only the sites have (not counted), in the order given. */
 const withValues = (options: readonly Option[], values: readonly string[]): Option[] => {
   const listed = new Set(options.map(([v]) => v));
@@ -92,10 +99,34 @@ const withValues = (options: readonly Option[], values: readonly string[]): Opti
 
 /** Values present in the loaded issues, most common first, with how many issues have each. */
 function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): Option[] {
+  return tallyMany(nodes, (n) => [valueOf(n)]);
+}
+
+/** As `tally`, for a field an issue can have several values of (each counts the issue once). */
+function tallyMany(nodes: readonly GraphNode[], valuesOf: (n: GraphNode) => readonly string[]): Option[] {
   const counts = new Map<string, number>();
-  for (const n of nodes) counts.set(valueOf(n), (counts.get(valueOf(n)) ?? 0) + 1);
+  for (const n of nodes) for (const v of new Set(valuesOf(n))) counts.set(v, (counts.get(v) ?? 0) + 1);
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
+
+/** The issues with no value go last, whatever their count: they're the odd one out in each menu. */
+const noneLast = (options: Option[], none: string): Option[] => [
+  ...options.filter(([v]) => v !== none),
+  ...options.filter(([v]) => v === none),
+];
+
+/** Reporter options, most common first, then issues with no reporter. */
+export const byReporter = (issues: readonly GraphNode[]): Option[] =>
+  noneLast(
+    tally(issues, (n) => n.reporterName ?? NO_REPORTER),
+    NO_REPORTER,
+  );
+
+/** Release options, most common first (an issue counts once under each of its releases), then issues in none. */
+export const byRelease = (issues: readonly GraphNode[]): Option[] => noneLast(tallyMany(issues, releaseNamesOf), NO_RELEASE);
+
+/** Project (Jira) and repository (GitHub) options, most common first. */
+export const byProject = (issues: readonly GraphNode[]): Option[] => tally(issues, (n) => projectOf(n.key));
 
 /**
  * Priority options in the sites' own order, most severe first (by a name's highest rank on any
@@ -342,6 +373,8 @@ export function FilterPanel({
         valueCounter.request(field, values);
       },
     };
+  // The filters the sites can't count: on a search cut short, their counts are the tickets searched's, each a lower bound.
+  const searchedOnly: Counting | undefined = serverValues && SEARCHED_ONLY;
   const impliedTipId = useId();
   const shownCount = useAnnounced<HTMLSpanElement>();
   return (
@@ -422,6 +455,35 @@ export function FilterPanel({
           setIssues({ hiddenPriorities });
         }}
         display={(v) => (v === NO_PRIORITY ? "No priority" : v)}
+      />
+      <FilterMenu
+        label="Reporter"
+        counting={searchedOnly}
+        options={byReporter(issues)}
+        hidden={f.hiddenReporters}
+        onHidden={(hiddenReporters) => {
+          setIssues({ hiddenReporters });
+        }}
+        display={(v) => (v === NO_REPORTER ? "No reporter" : v)}
+      />
+      <FilterMenu
+        label="Release / milestone"
+        counting={searchedOnly}
+        options={byRelease(issues)}
+        hidden={f.hiddenReleases}
+        onHidden={(hiddenReleases) => {
+          setIssues({ hiddenReleases });
+        }}
+        display={(v) => (v === NO_RELEASE ? "No release" : v)}
+      />
+      <FilterMenu
+        label="Project / repository"
+        counting={searchedOnly}
+        options={byProject(issues)}
+        hidden={f.hiddenProjects}
+        onHidden={(hiddenProjects) => {
+          setIssues({ hiddenProjects });
+        }}
       />
       {hasIssueFilters(f) && (
         <p className="hint">

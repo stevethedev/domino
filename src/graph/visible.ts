@@ -15,25 +15,59 @@ export type IssueFilters = Readonly<{
   hiddenAssignees: readonly string[];
   /** Priority names; `NO_PRIORITY` for issues with no priority. */
   hiddenPriorities: readonly string[];
+  /** Reporter (GitHub: author) display names; `NO_REPORTER` for issues without one. */
+  hiddenReporters: readonly string[];
+  /** Release (GitHub: milestone) names, across sites; `NO_RELEASE` for issues in none. */
+  hiddenReleases: readonly string[];
+  /** Jira project keys and GitHub `owner/repo`s (see `projectOf`). */
+  hiddenProjects: readonly string[];
 }>;
 
 export const UNASSIGNED = "";
 export const NO_PRIORITY = "";
+export const NO_REPORTER = "";
+export const NO_RELEASE = "";
 export const NO_ISSUE_FILTERS: IssueFilters = {
   hiddenCategories: [],
   hiddenStatuses: [],
   hiddenTypes: [],
   hiddenAssignees: [],
   hiddenPriorities: [],
+  hiddenReporters: [],
+  hiddenReleases: [],
+  hiddenProjects: [],
 };
+
+/** Every list of hidden values, in a fixed order. */
+export const HIDDEN_LISTS = [
+  "hiddenCategories",
+  "hiddenStatuses",
+  "hiddenTypes",
+  "hiddenAssignees",
+  "hiddenPriorities",
+  "hiddenReporters",
+  "hiddenReleases",
+  "hiddenProjects",
+] as const satisfies readonly (keyof IssueFilters)[];
+
+/** The project a ticket is in, from its key: `CORE` for `CORE-12`, `owner/repo` for `owner/repo#12`. */
+export function projectOf(key: string): string {
+  const hash = key.lastIndexOf("#");
+  if (hash > 0) return key.slice(0, hash);
+  const dash = key.lastIndexOf("-");
+  return dash > 0 ? key.slice(0, dash) : key;
+}
+
+/** The release names a filter puts an issue under: each it's planned for, or `NO_RELEASE`. */
+export const releaseNamesOf = (n: GraphNode): readonly string[] =>
+  n.releases?.length ? [...new Set(n.releases.map((r) => r.name))] : [NO_RELEASE];
 
 /**
  * `hideImplied`: drop blocking links a longer drawn chain already implies (A→C when A→B→C is drawn).
  */
 export type ViewFilters = LinkFilters & Readonly<{ issues: IssueFilters; hideImplied: boolean }>;
 
-export const hasIssueFilters = (f: IssueFilters): boolean =>
-  [f.hiddenCategories, f.hiddenStatuses, f.hiddenTypes, f.hiddenAssignees, f.hiddenPriorities].some((hidden) => hidden.length > 0);
+export const hasIssueFilters = (f: IssueFilters): boolean => HIDDEN_LISTS.some((list) => f[list].length > 0);
 
 /**
  * Whether an issue passes the issue filters. Epic-map summary cards always do (they stand for many
@@ -46,15 +80,25 @@ export function passesIssueFilters(n: GraphNode, f: IssueFilters): boolean {
 }
 
 /**
- * Whether an issue's own fields pass the issue filters. Ghosts have no loaded assignee and often no
- * priority, so only status and type apply to them (the assignee and priority menus list only loaded
- * issues' values).
+ * Whether an issue's own fields pass the issue filters. Ghosts have no loaded assignee, reporter or
+ * releases and often no priority, so only status, type and project apply to them (the other menus
+ * list only loaded issues' values). An issue in several releases shows while any of them does.
  */
 function passesOwnFields(n: GraphNode, f: IssueFilters): boolean {
-  if (f.hiddenCategories.includes(n.statusCategory) || f.hiddenStatuses.includes(n.statusName) || f.hiddenTypes.includes(n.issueType))
+  if (
+    f.hiddenCategories.includes(n.statusCategory) ||
+    f.hiddenStatuses.includes(n.statusName) ||
+    f.hiddenTypes.includes(n.issueType) ||
+    f.hiddenProjects.includes(projectOf(n.key))
+  )
     return false;
   if (n.ghost) return true;
-  return !f.hiddenAssignees.includes(n.assigneeName ?? UNASSIGNED) && !f.hiddenPriorities.includes(n.priority?.name ?? NO_PRIORITY);
+  return (
+    !f.hiddenAssignees.includes(n.assigneeName ?? UNASSIGNED) &&
+    !f.hiddenPriorities.includes(n.priority?.name ?? NO_PRIORITY) &&
+    !f.hiddenReporters.includes(n.reporterName ?? NO_REPORTER) &&
+    releaseNamesOf(n).some((r) => !f.hiddenReleases.includes(r))
+  );
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphNode } from "../../graph/types";
-import { UNASSIGNED } from "../../graph/visible";
+import { NO_ISSUE_FILTERS, UNASSIGNED } from "../../graph/visible";
 import { hiddenAssigneeAccounts } from "../assigneeLookup";
 import { FixtureSource } from "../FixtureSource";
 import { mockConfig, mockLinkTypes, mockSites } from "../mockData";
@@ -8,11 +8,8 @@ import { narrowJql } from "../narrowQuery";
 
 const sites = mockConfig.sites;
 const filters = (hiddenAssignees: string[]): Parameters<typeof narrowJql>[0] => ({
-  hiddenCategories: [],
-  hiddenStatuses: [],
-  hiddenTypes: [],
+  ...NO_ISSUE_FILTERS,
   hiddenAssignees,
-  hiddenPriorities: [],
 });
 
 describe("hiddenAssigneeAccounts", () => {

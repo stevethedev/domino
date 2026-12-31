@@ -45,7 +45,8 @@ GitHub issues and pull requests load alongside Jira tickets. **Add site**, choos
 - An issue shows its GitHub status (like **Backlog**, **Todo**, **In progress**, **In review** or **Done**) under that status's category: backlog and planned are To Do, started is In Progress, and anything closed is Done. An issue without a status shows **Open**, **Closed**, **Not planned** or **Duplicate**, as does every issue on an Enterprise Server release that has no issue statuses yet. On github.com, the Display filters count each status exactly, except Open, Closed, In review, Approved and Needs changes. They don't count GitHub's To Do and In Progress either, because GitHub search takes status names but not categories. Enterprise Server counts only Done and Merged exactly.
 - An open pull request's status is **Draft**, **In review**, **Approved** or **Needs changes**. Approval follows the base branch's review rules when it has them, and otherwise the latest approving or change-requesting review from someone with write access (a change request outweighs approvals). A linked pull request that isn't loaded shows **In review**.
 - Jira remote links to GitHub issues or pull requests, and Jira ticket URLs in a GitHub issue's description, connect the two.
-- Linked tickets in repositories outside the site's `org:` / `repo:` filter stay unloaded, like Jira tickets outside a site's JQL, unless another site on the same address covers them. GitHub has no priorities or status history, so those features skip GitHub tickets.
+- Linked tickets in repositories outside the site's `org:` / `repo:` filter stay unloaded, like Jira tickets outside a site's JQL, unless another site on the same address covers them. GitHub has no status history, so features built on it skip GitHub tickets.
+- An issue's organization issue fields fill in the ticket's priority, story points and due date: a **Priority** single-select (ranked by its options' order), an **Effort** number (or Estimate, Story points, Points) and a **Target date** (or Due date), matched by name in any case. Pull requests don't have issue fields. The Display filters can't count GitHub priorities on the whole query, only on the tickets searched. On an Enterprise Server release without issue fields, Domino leaves them out.
 
 ### Several sites on one address
 
@@ -93,7 +94,7 @@ While a load runs, the last tickets for that scope stay on screen (from this ses
 
 ![Grouped by epic, with one epic folded into a summary card](docs/images/folded-epics.png)
 
-**Filtering.** **Display** hides tickets by status category (To Do, In Progress, Done) or by individual status (like "In Review", across sites by name), type, assignee or priority without reloading, picks which links to draw, and can **Hide implied links** (A&rarr;C when A&rarr;B&rarr;C is drawn).
+**Filtering.** **Display** hides tickets by status category (To Do, In Progress, Done) or by individual status (like "In Review", across sites by name), type, assignee, priority, reporter, release (GitHub milestone) or project (GitHub repository) without reloading, picks which links to draw, and can **Hide implied links** (A&rarr;C when A&rarr;B&rarr;C is drawn).
 
 **Sorting.** **Display &rarr; Sort by** orders tickets by priority, status, key, assignee, story points, due date, forecast finish, how much they unblock, how many blockers they have, or release. In the graph, each column follows the sort (columns themselves still follow the blocking links); in the timeline, rows do. Lanes follow their first ticket. A chip says what the view is sorted by, and its &#x2715; goes back to the natural order (dependencies in the graph, start date in the timeline).
 

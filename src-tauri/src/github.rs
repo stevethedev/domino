@@ -102,12 +102,43 @@ pub(crate) const fn viewer_query() -> &'static str {
     VIEWER
 }
 
-const ISSUE_STATUS_FRAGMENT: &str = "fragment IssueStatus on Issue {";
+/// An `Issue` field some servers don't have (older GitHub Enterprise Server), asked for in a fragment
+/// of its own so that a query can be sent without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum OptionalField {
+    /// `status`, the native issue status (the `IssueStatus` fragment).
+    Status,
+    /// `issueFieldValues`, the organization's issue fields (the `IssueFieldValues` fragment).
+    IssueFields,
+}
 
-/// The query with the `IssueStatus` fragment's selection swapped for `__typename`, for a server whose
-/// `Issue` has no `status` field (older GitHub Enterprise Server). The spreads stay, so it still parses.
-pub(crate) fn without_issue_status(query: &str) -> String {
-    let Some((before, after)) = query.split_once(ISSUE_STATUS_FRAGMENT) else { return query.to_owned() };
+impl OptionalField {
+    pub(crate) const ALL: [Self; 2] = [Self::Status, Self::IssueFields];
+
+    /// The field's name on `Issue`, as a server that lacks it names it in its error.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::IssueFields => "issueFieldValues",
+        }
+    }
+
+    const fn fragment(self) -> &'static str {
+        match self {
+            Self::Status => "fragment IssueStatus on Issue {",
+            Self::IssueFields => "fragment IssueFieldValues on Issue {",
+        }
+    }
+}
+
+/// The query with each field's fragment's selection swapped for `__typename`, for a server whose
+/// `Issue` lacks them. The spreads stay, so it still parses.
+pub(crate) fn without_fields(query: &str, fields: &[OptionalField]) -> String {
+    fields.iter().fold(query.to_owned(), |q, f| without_fragment(&q, f.fragment()))
+}
+
+fn without_fragment(query: &str, fragment: &str) -> String {
+    let Some((before, after)) = query.split_once(fragment) else { return query.to_owned() };
     let mut depth = 1;
     let close = after.char_indices().find_map(|(i, c)| {
         depth += match c {
@@ -117,9 +148,7 @@ pub(crate) fn without_issue_status(query: &str) -> String {
         };
         (depth == 0).then_some(i)
     });
-    close
-        .and_then(|i| after.get(i..))
-        .map_or_else(|| query.to_owned(), |rest| format!("{before}{ISSUE_STATUS_FRAGMENT}\n  __typename\n{rest}"))
+    close.and_then(|i| after.get(i..)).map_or_else(|| query.to_owned(), |rest| format!("{before}{fragment}\n  __typename\n{rest}"))
 }
 
 /// One aliased `repository(...) { issueOrPullRequest(...) }` field per key (`k0`, `k1`, ...). Keys go
@@ -187,7 +216,16 @@ mod tests {
     fn every_query_uses_each_fragment_it_sends() {
         // GraphQL rejects a document with an unused fragment.
         for q in [search_query(), issues_query(2)] {
-            for f in ["IssueTicket", "PullTicket", "LinkedIssue", "LinkedPull", "References", "PullReferences"] {
+            for f in [
+                "IssueTicket",
+                "PullTicket",
+                "LinkedIssue",
+                "LinkedPull",
+                "References",
+                "PullReferences",
+                "IssueStatus",
+                "IssueFieldValues",
+            ] {
                 assert!(q.contains(&format!("...{f}")), "{f} unused");
             }
         }
@@ -199,12 +237,26 @@ mod tests {
     fn issue_status_can_be_left_out_and_the_query_still_uses_its_fragment() {
         for q in [search_query(), issues_query(2), sub_issues_query()] {
             assert!(q.contains("status {"), "the status is asked for");
-            let stripped = without_issue_status(&q);
+            let stripped = without_fields(&q, &[OptionalField::Status]);
             assert!(!stripped.contains("status {") && !stripped.contains("category"), "{stripped}");
             assert!(stripped.contains("fragment IssueStatus on Issue {\n  __typename\n}"), "{stripped}");
             assert!(stripped.contains("...IssueStatus") && stripped.contains("fragment LinkedIssue on Issue"));
+            assert!(stripped.contains("issueFieldValues("), "issue fields are still asked for");
         }
-        assert_eq!(without_issue_status(count_query()), count_query());
+        assert_eq!(without_fields(count_query(), &OptionalField::ALL), count_query());
+    }
+
+    #[test]
+    fn issue_fields_can_be_left_out_alone_or_with_the_status() {
+        for q in [search_query(), issues_query(2), sub_issues_query()] {
+            assert!(q.contains("issueFieldValues("), "issue fields are asked for");
+            let stripped = without_fields(&q, &[OptionalField::IssueFields]);
+            assert!(!stripped.contains("issueFieldValues") && !stripped.contains("IssueFieldSingleSelect"), "{stripped}");
+            assert!(stripped.contains("fragment IssueFieldValues on Issue {\n  __typename\n}") && stripped.contains("...IssueFieldValues"));
+            assert!(stripped.contains("status {"), "the status is still asked for");
+            let both = without_fields(&q, &OptionalField::ALL);
+            assert!(!both.contains("issueFieldValues") && !both.contains("status {"), "{both}");
+        }
     }
 
     #[test]
