@@ -96,13 +96,20 @@ impl GitHubHttp {
         loop {
             let sent: Cow<'_, str> = if missing.is_empty() { query.into() } else { without_fields(query, &missing).into() };
             let reply = self.post(site, &sent, &variables).await?;
-            // Each round leaves out one more field, so this ends.
-            let Some(rejected) = OptionalField::ALL.into_iter().find(|f| !missing.contains(f) && rejects_field(&reply, *f)) else {
+            // A server validates the whole query at once, so one reply names every field it lacks. Each
+            // round leaves out at least one more, so this ends.
+            let rejected: Vec<OptionalField> =
+                OptionalField::ALL.into_iter().filter(|f| !missing.contains(f) && rejects_field(&reply, *f)).collect();
+            if rejected.is_empty() {
                 return data_of(site, reply, allow_missing);
-            };
-            log::info!("{}: no Issue.{} on this server, leaving it out", site.id, rejected.name());
-            self.missing_fields.lock().unwrap_or_else(PoisonError::into_inner).insert((endpoint(site), rejected));
-            missing.push(rejected);
+            }
+            let mut known = self.missing_fields.lock().unwrap_or_else(PoisonError::into_inner);
+            for f in &rejected {
+                log::info!("{}: no Issue.{} on this server, leaving it out", site.id, f.name());
+                known.insert((endpoint(site), *f));
+            }
+            drop(known);
+            missing.extend(rejected);
         }
     }
 
@@ -486,6 +493,46 @@ mod tests {
             })
             .collect();
         assert_eq!(asked, [(true, true), (false, true), (false, false), (false, false)]);
+    }
+
+    /// A server without issue statuses or issue fields that, like a real one, names both in one reply.
+    struct NeitherAtOnce;
+
+    impl Respond for NeitherAtOnce {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let q = body["query"].as_str().unwrap();
+            let errors: Vec<Value> = [("status", "status {"), ("issueFieldValues", "issueFieldValues(")]
+                .into_iter()
+                .filter(|(_, asks)| q.contains(asks))
+                .map(|(field, _)| json!({ "extensions": { "code": "undefinedField", "typeName": "Issue", "fieldName": field } }))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(if errors.is_empty() {
+                page(&[node("a/b#1")], None)
+            } else {
+                json!({ "errors": errors })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_naming_both_missing_fields_leaves_both_out_in_one_retry() {
+        let f = fixture().await;
+        Mock::given(method("POST")).respond_with(NeitherAtOnce).mount(&f.server).await;
+        assert_eq!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap().len(), 1);
+        assert_eq!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap().len(), 1);
+        let asked: Vec<(bool, bool)> = f
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let q = serde_json::from_slice::<Value>(&r.body).unwrap()["query"].as_str().unwrap().to_owned();
+                (q.contains("status {"), q.contains("issueFieldValues("))
+            })
+            .collect();
+        assert_eq!(asked, [(true, true), (false, false), (false, false)]);
     }
 
     #[tokio::test]

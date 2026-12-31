@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { ValueCount } from "../../data/valueCounts";
-import type { GraphNode, Priority, StatusCategory } from "../../graph/types";
-import { byPriority, byStatus, countNote, countTitle, isNoneOnTheSites, valueCount } from "../FilterPanel";
+import type { GraphNode, Priority, Release, StatusCategory } from "../../graph/types";
+import {
+  byPriority,
+  byProject,
+  byRelease,
+  byReporter,
+  byStatus,
+  countNote,
+  countTitle,
+  isNoneOnTheSites,
+  valueCount,
+} from "../FilterPanel";
 
 const node = (key: string, priority?: Priority): GraphNode => ({
   uid: `a:${key}`,
@@ -43,6 +53,47 @@ describe("byPriority", () => {
       node("A-2", { name: "High", rank: 2 }),
     ];
     expect(byPriority(issues).map(([name]) => name)).toEqual(["Major", "High"]);
+  });
+});
+
+describe("byReporter, byRelease and byProject", () => {
+  const release = (name: string): Release => ({ uid: `a:version:${name}`, siteId: "a", name, released: false });
+  const withReleases = (key: string, ...names: string[]): GraphNode => ({ ...node(key), releases: names.map(release) });
+
+  it("lists reporters by count, with no reporter last however common it is", () => {
+    const issues = [node("A-1"), node("A-2"), node("A-3"), { ...node("A-4"), reporterName: "Ana" }];
+    expect(byReporter(issues)).toEqual([
+      ["Ana", 1],
+      ["", 3],
+    ]);
+  });
+
+  it("counts an issue once under each of its releases, with no release last", () => {
+    const issues = [withReleases("A-1", "1.0", "1.1"), withReleases("A-2", "1.1"), node("A-3"), node("A-4"), node("A-5")];
+    expect(byRelease(issues)).toEqual([
+      ["1.1", 2],
+      ["1.0", 1],
+      ["", 3],
+    ]);
+  });
+
+  it("counts an issue once under a release name two of its versions share", () => {
+    expect(byRelease([withReleases("A-1", "1.0", "1.0")])).toEqual([["1.0", 1]]);
+  });
+
+  it("lists Jira projects and GitHub repositories together, by count", () => {
+    expect(byProject([node("CORE-1"), node("acme/web#2"), node("acme/web#3")])).toEqual([
+      ["acme/web", 2],
+      ["CORE", 1],
+    ]);
+  });
+});
+
+describe("a menu the sites can't count, on a search cut short", () => {
+  it("marks each count as a lower bound and says the sites couldn't count them", () => {
+    const listed: [string, number][] = [["Ana", 3]];
+    expect(valueCount({}, "Ana", 3)).toEqual({ n: 3, atLeast: true });
+    expect(countNote({}, listed, false)).toBe("The sites couldn't count these on the whole query: each is at least that many");
   });
 });
 
