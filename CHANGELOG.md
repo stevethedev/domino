@@ -1,5 +1,11 @@
 # domino
 
+## 0.12.0
+
+### Minor Changes
+
+- [#83](https://github.com/stevethedev/domino/pull/83) [`ef09bb9`](https://github.com/stevethedev/domino/commit/ef09bb972d34a64ea1efeca12492c6acf1389f3b) Thanks [@stevethedev](https://github.com/stevethedev)! - Display filters by reporter, release (GitHub milestone) and project (GitHub repository). GitHub issues get their priority, story points and due date from the organization's Priority, Effort and Target date issue fields, so they sort, filter and land on the timeline like Jira tickets.
+
 ## 0.11.0
 
 ### Minor Changes
