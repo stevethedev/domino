@@ -89,8 +89,8 @@ describe("byReporter, byRelease and byProject", () => {
   });
 });
 
-describe("a menu the sites can't count, on a search cut short", () => {
-  it("marks each count as a lower bound and says the sites couldn't count them", () => {
+describe("counting with nothing counted on the sites (the uncountable menus' counter)", () => {
+  it("marks each searched count as a lower bound and says the sites couldn't count them", () => {
     const listed: [string, number][] = [["Ana", 3]];
     expect(valueCount({}, "Ana", 3)).toEqual({ n: 3, atLeast: true });
     expect(countNote({}, listed, false)).toBe("The sites couldn't count these on the whole query: each is at least that many");
