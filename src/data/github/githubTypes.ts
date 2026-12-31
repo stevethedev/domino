@@ -41,6 +41,18 @@ export type GhTimelineItem =
   | { __typename: "CrossReferencedEvent"; willCloseTarget?: boolean; source?: GhLinked | null }
   | { __typename: "ConnectedEvent" | "DisconnectedEvent"; subject?: GhLinked | null };
 
+/**
+ * One of an issue's organization-level issue fields (the IssueFieldValues fragment): a single-select's
+ * chosen option (`name`) with the field's options, or a number's or a date's `value`. Other kinds of
+ * field arrive with only their `__typename`.
+ */
+export type GhIssueFieldValue = {
+  __typename?: string;
+  name?: string;
+  value?: number | string;
+  field?: { name?: string; options?: ({ name?: string; priority?: number | null } | null)[] } | null;
+};
+
 export type GhMilestone = { id?: string; title?: string; dueOn?: string | null; state?: "OPEN" | "CLOSED" };
 
 /** A full issue or pull request (the IssueTicket / PullTicket fragments). */
@@ -58,6 +70,8 @@ export type GhNode = GhLinked & {
   milestone?: GhMilestone | null;
   /** Issues only. */
   issueType?: { name?: string } | null;
+  /** Issues only; missing on a server without issue fields. */
+  issueFieldValues?: GhConnection<GhIssueFieldValue>;
   /** `parent.parent` is set only to say whether the parent is itself a sub-issue. */
   parent?: (GhLinked & { parent?: { id?: string } | null }) | null;
   subIssuesSummary?: { total?: number };

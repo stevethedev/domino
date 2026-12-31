@@ -46,6 +46,9 @@ function priorityRanks(priorities: readonly unknown[] | undefined): PriorityRank
 /** Icons are drawn as <img>; only https and inline images are worth trying. */
 const SAFE_ICON = /^(https:|data:image\/)/i;
 
+/** A rank a priority carries itself (GitHub's), if it's a usable one. */
+const ownRank = (rank: unknown): number | undefined => (typeof rank === "number" && Number.isInteger(rank) && rank >= 0 ? rank : undefined);
+
 /** The priority, if Jira sent one with a usable name (the JSON arrives unvalidated). */
 function priorityOf(p: RawPriority | null | undefined, ranks: PriorityRanks): Priority | undefined {
   const name = typeof p?.name === "string" ? p.name.trim() : "";
@@ -53,7 +56,7 @@ function priorityOf(p: RawPriority | null | undefined, ranks: PriorityRanks): Pr
   return {
     name,
     iconUrl: typeof p.iconUrl === "string" && SAFE_ICON.test(p.iconUrl) ? p.iconUrl : undefined,
-    rank: typeof p.id === "string" ? ranks.get(p.id) : undefined,
+    rank: (typeof p.id === "string" ? ranks.get(p.id) : undefined) ?? ownRank(p.rank),
   };
 }
 
@@ -112,6 +115,7 @@ function nodeFromIssue(issue: RawIssue, site: SiteConfig, ranks: PriorityRanks):
     assigneeAccountId: f.assignee?.accountId,
     otherAssigneeAccountIds: issue.otherAssignees,
     reporterAccountId: f.reporter?.accountId,
+    reporterName: f.reporter?.displayName,
     storyPoints: typeof f.customfield_10016 === "number" ? f.customfield_10016 : undefined,
     url: ticketUrl(site, issue.key),
     ghost: false,

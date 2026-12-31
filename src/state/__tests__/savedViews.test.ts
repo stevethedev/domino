@@ -31,6 +31,9 @@ const view = (name: string): SavedView => ({
       hiddenTypes: [],
       hiddenAssignees: [""],
       hiddenPriorities: ["Low"],
+      hiddenReporters: ["Ana"],
+      hiddenReleases: [""],
+      hiddenProjects: ["acme/web"],
     },
     hideImplied: false,
   },
@@ -139,12 +142,17 @@ describe("saved views", () => {
 
   it("shows every issue for views saved before issue filters existed", () => {
     const old = { ...view("Old"), filters: { blocks: true, relates: false, duplicates: false, crossSite: true } };
+    expect(defined(parseSavedViews([old]), "parsed views")[0].filters.issues).toEqual(NO_ISSUE_FILTERS);
+  });
+
+  it("shows every reporter, release and project for views saved before those filters existed", () => {
+    const { hiddenReporters: _r, hiddenReleases: _v, hiddenProjects: _p, ...issues } = view("Old").filters.issues;
+    const old = { ...view("Old"), filters: { ...view("Old").filters, issues } };
     expect(defined(parseSavedViews([old]), "parsed views")[0].filters.issues).toEqual({
-      hiddenCategories: [],
-      hiddenStatuses: [],
-      hiddenTypes: [],
-      hiddenAssignees: [],
-      hiddenPriorities: [],
+      ...issues,
+      hiddenReporters: [],
+      hiddenReleases: [],
+      hiddenProjects: [],
     });
   });
 

@@ -14,7 +14,13 @@ export type RawStatus = {
 export type RawUser = { accountId?: string; displayName: string; avatarUrls?: Record<string, string> };
 
 /** As embedded in issues, and as listed by `GET /priority/search`. Optional fields: the JSON arrives unvalidated. */
-export type RawPriority = { id?: string; name?: string; iconUrl?: string };
+export type RawPriority = {
+  id?: string;
+  name?: string;
+  iconUrl?: string;
+  /** Not Jira's: a GitHub priority's place in its issue field's options (0 = first), as GitHub has no list of a site's priorities. */
+  rank?: number;
+};
 
 export type RawIssueType = { id?: string; name: string; iconUrl?: string; hierarchyLevel?: number };
 

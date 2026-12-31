@@ -2,21 +2,26 @@ import { limitsOf, siteKindOf, type DominoConfig, type SiteConfig } from "../con
 import type { Scope } from "../data/MultiSiteLoader";
 import { hasIssueFilters, type IssueFilters } from "../graph/visible";
 
+/** Lists added after scope keys were first stored: written only when they hide something, so older keys stay the same. */
+const LATER_LISTS = ["hiddenReporters", "hiddenReleases", "hiddenProjects"] as const satisfies readonly (keyof IssueFilters)[];
+
 /** The filters' lists in a fixed order, each sorted, so the same filters always serialize the same way. */
-const canonicalFilters = (f: IssueFilters): IssueFilters => ({
+const canonicalFilters = (f: IssueFilters): Partial<IssueFilters> => ({
   hiddenCategories: [...f.hiddenCategories].sort(),
   hiddenStatuses: [...f.hiddenStatuses].sort(),
   hiddenTypes: [...f.hiddenTypes].sort(),
   hiddenAssignees: [...f.hiddenAssignees].sort(),
   hiddenPriorities: [...f.hiddenPriorities].sort(),
+  ...Object.fromEntries(LATER_LISTS.flatMap((list) => (f[list].length > 0 ? [[list, [...f[list]].sort()]] : []))),
 });
 
 /**
  * The scope's fields in a fixed order, so equal scopes always serialize the same way. The GitHub
  * search counts only when a GitHub site is selected (only those run it), so Jira-only scopes keep
- * the keys they had before GitHub support.
+ * the keys they had before GitHub support. Only ever serialized, and its filters leave out the later
+ * lists that hide nothing, so it isn't quite a `Scope`.
  */
-function canonicalScope(scope: Scope, sites: readonly SiteConfig[]): Scope {
+function canonicalScope(scope: Scope, sites: readonly SiteConfig[]): Readonly<Record<string, unknown>> {
   switch (scope.mode) {
     case "jql": {
       const github = sites.some((s) => siteKindOf(s) === "github") ? scope.github?.trim() : undefined;

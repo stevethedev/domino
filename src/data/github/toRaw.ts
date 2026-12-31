@@ -7,6 +7,7 @@ import type {
   RawIssueType,
   RawLinkedIssue,
   RawLinkType,
+  RawPriority,
   RawRemoteLink,
   RawStatus,
   RawStatusDef,
@@ -14,7 +15,7 @@ import type {
   RawVersion,
 } from "../jiraTypes";
 import { gitHubKey, parseGitHubKey } from "../ticketKey";
-import type { GhConnection, GhIssueStatus, GhLinked, GhNode, GhUser } from "./githubTypes";
+import type { GhConnection, GhIssueFieldValue, GhIssueStatus, GhLinked, GhNode, GhUser } from "./githubTypes";
 
 const category = {
   todo: { key: "new", name: "To Do" },
@@ -259,6 +260,48 @@ function linksOf(t: GhNode, self: string): RawIssueLink[] {
   return [...links.values()];
 }
 
+/**
+ * The issue fields Domino reads, by name in any case (an organization names its own): the first of
+ * each kind that's set wins. GitHub's defaults are Priority, Effort and Target date.
+ */
+const FIELD_NAMES = {
+  priority: ["priority"],
+  points: ["effort", "estimate", "story points", "points"],
+  due: ["target date", "due date", "due"],
+} as const;
+
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+
+/** The issue's set value of the first field `names` lists, of the given kind. */
+function fieldValue(t: GhNode, kind: string, names: readonly string[]): GhIssueFieldValue | undefined {
+  const values = nodesOf(t.issueFieldValues).filter((v) => v.__typename === kind);
+  const named = (name: string): GhIssueFieldValue | undefined => values.find((v) => v.field?.name?.trim().toLowerCase() === name);
+  return names.map(named).find((v) => v !== undefined);
+}
+
+/** A Priority single-select as a priority, ranked by its place in the field's options (by their own order, when given). */
+function priorityOf(t: GhNode): RawPriority | null {
+  const v = fieldValue(t, "IssueFieldSingleSelectValue", FIELD_NAMES.priority);
+  const name = v?.name?.trim();
+  if (!name) return null;
+  const options = (v?.field?.options ?? [])
+    .flatMap((o, i) => (o?.name ? [{ name: o.name.trim(), order: typeof o.priority === "number" ? o.priority : i }] : []))
+    .sort((a, b) => a.order - b.order);
+  const rank = options.findIndex((o) => o.name === name);
+  // Named, like statuses, so a priority means the same across repositories and sites.
+  return { id: `gh-priority:${name.toLowerCase()}`, name, ...(rank >= 0 ? { rank } : {}) };
+}
+
+function pointsOf(t: GhNode): number | null {
+  const value = fieldValue(t, "IssueFieldNumberValue", FIELD_NAMES.points)?.value;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function dueOf(t: GhNode): string | null {
+  const value = fieldValue(t, "IssueFieldDateValue", FIELD_NAMES.due)?.value;
+  return typeof value === "string" && DAY.test(value) ? value.slice(0, 10) : null;
+}
+
 /** The node as a Jira issue keyed `owner/repo#12`, or null when it lacks a repository or number. */
 export function toRawIssue(t: GhNode): RawIssue | null {
   const key = keyOf(t);
@@ -282,6 +325,9 @@ export function toRawIssue(t: GhNode): RawIssue | null {
       summary: t.title ?? key,
       issuetype: typeOf(t),
       status: statusOf(t),
+      priority: priorityOf(t),
+      customfield_10016: pointsOf(t),
+      duedate: dueOf(t),
       assignee: assignees.length > 0 ? assignees[0] : null,
       reporter: userOf(t.author),
       resolutiondate: t.closedAt ?? null,

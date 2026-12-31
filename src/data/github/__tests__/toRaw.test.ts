@@ -4,7 +4,7 @@ import { myIssues } from "../../../graph/mine";
 import { data, site } from "../../../graph/__tests__/helpers";
 import { defined } from "../../../lib/guards";
 import { mockGitHub } from "../../mockData";
-import type { GhLinked, GhNode } from "../githubTypes";
+import type { GhIssueFieldValue, GhLinked, GhNode } from "../githubTypes";
 import type { RawIssue } from "../../jiraTypes";
 import { descriptionOf, jiraLinksIn, keyOf, toRawIssue } from "../toRaw";
 
@@ -327,6 +327,74 @@ describe("toRawIssue", () => {
     expect(raw(node("a/b#1", { timelineItems: { nodes: [], pageInfo: { hasNextPage: false } } })).linksIncomplete).toBeUndefined();
     expect(raw(node("a/b#1", { blockedBy: { nodes: [], pageInfo: { hasNextPage: true } } })).linksIncomplete).toBe(true);
     expect(raw(node("a/b#1", { closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: true } } })).linksIncomplete).toBe(true);
+  });
+
+  describe("issue fields", () => {
+    const priority = (name: string, options = ["Urgent", "High", "Medium", "Low"], field = "Priority"): GhIssueFieldValue => ({
+      __typename: "IssueFieldSingleSelectValue",
+      name,
+      field: { name: field, options: options.map((o) => ({ name: o })) },
+    });
+    const number = (value: number, field = "Effort"): GhIssueFieldValue => ({
+      __typename: "IssueFieldNumberValue",
+      value,
+      field: { name: field },
+    });
+    const date = (value: string, field = "Target date"): GhIssueFieldValue => ({
+      __typename: "IssueFieldDateValue",
+      value,
+      field: { name: field },
+    });
+    const withFields = (...nodes: GhIssueFieldValue[]): RawIssue["fields"] => raw(node("a/b#1", { issueFieldValues: { nodes } })).fields;
+
+    it("reads a Priority single-select as the priority, ranked by its place in the options", () => {
+      expect(withFields(priority("High")).priority).toEqual({ id: "gh-priority:high", name: "High", rank: 1 });
+      expect(withFields(priority("Low", ["Low", "High"], "priority")).priority).toMatchObject({ name: "Low", rank: 0 });
+    });
+
+    it("orders the options by their own priority when GitHub gives one", () => {
+      const v = {
+        ...priority("High"),
+        field: {
+          name: "Priority",
+          options: [
+            { name: "Low", priority: 2 },
+            { name: "High", priority: 1 },
+          ],
+        },
+      };
+      expect(withFields(v).priority).toMatchObject({ name: "High", rank: 0 });
+    });
+
+    it("reads an Effort (or Estimate, Story points) number as story points, and a Target (or Due) date as the due date", () => {
+      expect(withFields(number(3)).customfield_10016).toBe(3);
+      expect(withFields(number(5, "Story Points")).customfield_10016).toBe(5);
+      expect(withFields(date("2027-02-01")).duedate).toBe("2027-02-01");
+      expect(withFields(date("2027-03-01", "Due date")).duedate).toBe("2027-03-01");
+    });
+
+    it("prefers the first name it knows, whatever order the fields come in", () => {
+      expect(withFields(number(8, "Points"), number(2, "Effort")).customfield_10016).toBe(2);
+    });
+
+    it("leaves out fields it doesn't know, of the wrong kind, or with unusable values", () => {
+      const f = withFields(number(3, "Cost"), date("soon"), number(-1), {
+        __typename: "IssueFieldTextValue",
+        value: "x",
+        field: { name: "Priority" },
+      });
+      expect([f.priority, f.customfield_10016, f.duedate]).toEqual([null, null, null]);
+      expect(raw(node("a/b#1")).fields.priority).toBeNull();
+    });
+
+    it("ranks GitHub priorities in the graph, so they sort", () => {
+      const issues = [priority("Low"), priority("Urgent")].map((p, i) => raw(node(`a/b#${i + 1}`, { issueFieldValues: { nodes: [p] } })));
+      const graph = buildGraph({ sites: [site("gh")], data: [data("gh", issues)] });
+      expect(graph.nodes.map((n) => n.priority)).toEqual([
+        { name: "Low", rank: 3, iconUrl: undefined },
+        { name: "Urgent", rank: 0, iconUrl: undefined },
+      ]);
+    });
   });
 
   it("skips nodes without a repository or number", () => {

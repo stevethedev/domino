@@ -6,8 +6,8 @@
 //! - Error messages never include the token or request headers.
 
 use super::{
-    check_key, count_query, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, without_issue_status,
-    GitHubBackend, GitHubResult, IssueRef, SearchPage, KEY_BATCH,
+    check_key, count_query, issues_query, issues_variables, search_query, sub_issues_query, viewer_query, without_fields, GitHubBackend,
+    GitHubResult, IssueRef, OptionalField, SearchPage, KEY_BATCH,
 };
 use crate::config::{SiteAuth, SiteConfig, SiteKind};
 use crate::jira::oauth::truncate;
@@ -33,9 +33,9 @@ pub(crate) struct GitHubHttp {
     secrets: Arc<dyn SecretStore>,
     /// Base for retry backoff; shortened in tests.
     backoff: Duration,
-    /// GraphQL endpoints whose `Issue` has no `status` field (older GitHub Enterprise Server): queries
-    /// there leave it out. By endpoint, not site: editing a site's URL keeps its id.
-    no_issue_status: Mutex<HashSet<String>>,
+    /// The `Issue` fields each GraphQL endpoint lacks (older GitHub Enterprise Server): queries there
+    /// leave them out. By endpoint, not site: editing a site's URL keeps its id.
+    missing_fields: Mutex<HashSet<(String, OptionalField)>>,
 }
 
 /// Where a site's GraphQL API lives: github.com's and GHE.com's (data residency) on their own `api.`
@@ -65,7 +65,7 @@ fn requested_wait(headers: &HeaderMap) -> Option<Duration> {
 
 impl GitHubHttp {
     pub(crate) fn new(http: reqwest::Client, secrets: Arc<dyn SecretStore>) -> Self {
-        Self { http, secrets, backoff: Duration::from_secs(1), no_issue_status: Mutex::default() }
+        Self { http, secrets, backoff: Duration::from_secs(1), missing_fields: Mutex::default() }
     }
 
     #[cfg(test)]
@@ -81,24 +81,29 @@ impl GitHubHttp {
         }
     }
 
-    fn lacks_issue_status(&self, site: &SiteConfig) -> bool {
-        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).contains(&endpoint(site))
+    fn missing_fields(&self, site: &SiteConfig) -> Vec<OptionalField> {
+        let missing = self.missing_fields.lock().unwrap_or_else(PoisonError::into_inner);
+        let url = endpoint(site);
+        OptionalField::ALL.into_iter().filter(|f| missing.contains(&(url.clone(), *f))).collect()
     }
 
     /// Runs one query and returns its `data`. With `allow_missing`, errors that only say something
     /// wasn't found (a deleted issue, a repo the token can't see) leave that field null instead of failing.
-    /// A server without issue statuses is asked again without them, and from then on never asked for them.
+    /// A server without one of the optional `Issue` fields is asked again without it, and from then on
+    /// never asked for it.
     async fn graphql(&self, site: &SiteConfig, query: &str, variables: Value, allow_missing: bool) -> GitHubResult<Value> {
-        let stripped = self.lacks_issue_status(site);
-        let sent: Cow<'_, str> = if stripped { without_issue_status(query).into() } else { query.into() };
-        let reply = self.post(site, &sent, &variables).await?;
-        if stripped || !rejects_issue_status(&reply) {
-            return data_of(site, reply, allow_missing);
+        let mut missing = self.missing_fields(site);
+        loop {
+            let sent: Cow<'_, str> = if missing.is_empty() { query.into() } else { without_fields(query, &missing).into() };
+            let reply = self.post(site, &sent, &variables).await?;
+            // Each round leaves out one more field, so this ends.
+            let Some(rejected) = OptionalField::ALL.into_iter().find(|f| !missing.contains(f) && rejects_field(&reply, *f)) else {
+                return data_of(site, reply, allow_missing);
+            };
+            log::info!("{}: no Issue.{} on this server, leaving it out", site.id, rejected.name());
+            self.missing_fields.lock().unwrap_or_else(PoisonError::into_inner).insert((endpoint(site), rejected));
+            missing.push(rejected);
         }
-        log::info!("{}: no issue statuses on this server, leaving them out", site.id);
-        self.no_issue_status.lock().unwrap_or_else(PoisonError::into_inner).insert(endpoint(site));
-        let reply = self.post(site, &without_issue_status(query), &variables).await?;
-        data_of(site, reply, allow_missing)
     }
 
     /// Sends one query, retrying rate limits, and returns the reply to a successful request.
@@ -183,12 +188,12 @@ fn next_cursor(conn: &Value) -> Option<String> {
     page.get("endCursor").and_then(Value::as_str).map(String::from)
 }
 
-/// Whether the reply rejects the query for asking for `Issue.status`, a field the server doesn't have.
-fn rejects_issue_status(reply: &Value) -> bool {
+/// Whether the reply rejects the query for asking for `field` on `Issue`, which the server doesn't have.
+fn rejects_field(reply: &Value, field: OptionalField) -> bool {
     reply.get("errors").and_then(Value::as_array).into_iter().flatten().any(|e| {
         let ext = e.get("extensions");
         let is = |k: &str, v: &str| ext.and_then(|x| x.get(k)).and_then(Value::as_str) == Some(v);
-        is("code", "undefinedField") && is("typeName", "Issue") && is("fieldName", "status")
+        is("code", "undefinedField") && is("typeName", "Issue") && is("fieldName", field.name())
     })
 }
 
@@ -440,6 +445,47 @@ mod tests {
             .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["query"].as_str().unwrap().contains("status {"))
             .collect();
         assert_eq!(asked, [true, false, false]);
+    }
+
+    /// A server without issue statuses or issue fields: it rejects a query asking for either, one at a time.
+    struct NoStatusNorIssueFields;
+
+    impl Respond for NoStatusNorIssueFields {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let q = body["query"].as_str().unwrap();
+            let rejected =
+                [("status", "status {"), ("issueFieldValues", "issueFieldValues(")].into_iter().find(|(_, asks)| q.contains(asks));
+            ResponseTemplate::new(200).set_body_json(rejected.map_or_else(
+                || page(&[node("a/b#1")], None),
+                |(field, _)| {
+                    json!({ "errors": [{
+                        "extensions": { "code": "undefinedField", "typeName": "Issue", "fieldName": field },
+                        "message": format!("Field '{field}' doesn't exist on type 'Issue'")
+                    }] })
+                },
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_without_issue_fields_or_statuses_is_asked_again_without_each_and_then_never_for_them() {
+        let f = fixture().await;
+        Mock::given(method("POST")).respond_with(NoStatusNorIssueFields).mount(&f.server).await;
+        assert_eq!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap().len(), 1);
+        assert_eq!(f.backend.search(&f.site, "repo:a/b", None).await.unwrap().len(), 1);
+        let asked: Vec<(bool, bool)> = f
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let q = serde_json::from_slice::<Value>(&r.body).unwrap()["query"].as_str().unwrap().to_owned();
+                (q.contains("status {"), q.contains("issueFieldValues("))
+            })
+            .collect();
+        assert_eq!(asked, [(true, true), (false, true), (false, false), (false, false)]);
     }
 
     #[tokio::test]

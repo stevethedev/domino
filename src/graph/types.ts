@@ -28,6 +28,7 @@ export type GraphNode = {
   /** Further assignees' account ids (GitHub tickets can have several); `assigneeName` shows only the first. */
   otherAssigneeAccountIds?: readonly string[];
   reporterAccountId?: string;
+  reporterName?: string;
   storyPoints?: number;
   url: string;
   ghost: boolean;

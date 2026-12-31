@@ -40,6 +40,16 @@ describe("scopeKeyOf", () => {
     expect(scopeKeyOf([site("a")], narrow(["Done"]))).not.toBe(scopeKeyOf([site("a")], query));
   });
 
+  it("writes the reporter, release and project lists only when they hide something, so older keys stay the same", () => {
+    const query: Scope = { mode: "jql", jql: "project = X", narrow: { ...NO_ISSUE_FILTERS, hiddenStatuses: ["Done"] } };
+    expect(scopeKeyOf([site("a")], query)).toBe(
+      '{"sites":["a"],"scope":{"mode":"jql","jql":"project = X","narrow":{"hiddenCategories":[],"hiddenStatuses":["Done"],"hiddenTypes":[],"hiddenAssignees":[],"hiddenPriorities":[]}}}',
+    );
+    const byRelease: Scope = { ...query, narrow: { ...NO_ISSUE_FILTERS, hiddenReleases: ["2.0", "1.0"] } };
+    expect(scopeKeyOf([site("a")], byRelease)).toContain('"hiddenReleases":["1.0","2.0"]');
+    expect(scopeKeyOf([site("a")], byRelease)).not.toContain("hiddenReporters");
+  });
+
   it("is the same however the scope object was built", () => {
     const reordered = JSON.parse('{"key":"A-1","siteId":"a","mode":"epic"}') as Scope;
     expect(scopeKeyOf([site("a")], reordered)).toBe(scopeKeyOf([site("a")], { mode: "epic", siteId: "a", key: "A-1" }));

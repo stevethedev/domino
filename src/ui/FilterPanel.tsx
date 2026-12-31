@@ -7,7 +7,11 @@ import {
   hasIssueFilters,
   NO_ISSUE_FILTERS,
   NO_PRIORITY,
+  NO_RELEASE,
+  NO_REPORTER,
   passesIssueFilters,
+  projectOf,
+  releaseNamesOf,
   UNASSIGNED,
   type IssueFilters,
   type LinkFilters,
@@ -92,10 +96,21 @@ const withValues = (options: readonly Option[], values: readonly string[]): Opti
 
 /** Values present in the loaded issues, most common first, with how many issues have each. */
 function tally(nodes: readonly GraphNode[], valueOf: (n: GraphNode) => string): Option[] {
+  return tallyMany(nodes, (n) => [valueOf(n)]);
+}
+
+/** As `tally`, for a field an issue can have several values of (each counts the issue once). */
+function tallyMany(nodes: readonly GraphNode[], valuesOf: (n: GraphNode) => readonly string[]): Option[] {
   const counts = new Map<string, number>();
-  for (const n of nodes) counts.set(valueOf(n), (counts.get(valueOf(n)) ?? 0) + 1);
+  for (const n of nodes) for (const v of new Set(valuesOf(n))) counts.set(v, (counts.get(v) ?? 0) + 1);
   return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
 }
+
+/** The issue with no value goes last, whatever its count: it's the odd one out in each menu. */
+const noneLast = (options: Option[], none: string): Option[] => [
+  ...options.filter(([v]) => v !== none),
+  ...options.filter(([v]) => v === none),
+];
 
 /**
  * Priority options in the sites' own order, most severe first (by a name's highest rank on any
@@ -422,6 +437,35 @@ export function FilterPanel({
           setIssues({ hiddenPriorities });
         }}
         display={(v) => (v === NO_PRIORITY ? "No priority" : v)}
+      />
+      <FilterMenu
+        label="Reporter"
+        options={noneLast(
+          tally(issues, (n) => n.reporterName ?? NO_REPORTER),
+          NO_REPORTER,
+        )}
+        hidden={f.hiddenReporters}
+        onHidden={(hiddenReporters) => {
+          setIssues({ hiddenReporters });
+        }}
+        display={(v) => (v === NO_REPORTER ? "No reporter" : v)}
+      />
+      <FilterMenu
+        label="Release / milestone"
+        options={noneLast(tallyMany(issues, releaseNamesOf), NO_RELEASE)}
+        hidden={f.hiddenReleases}
+        onHidden={(hiddenReleases) => {
+          setIssues({ hiddenReleases });
+        }}
+        display={(v) => (v === NO_RELEASE ? "No release" : v)}
+      />
+      <FilterMenu
+        label="Project / repository"
+        options={tally(issues, (n) => projectOf(n.key))}
+        hidden={f.hiddenProjects}
+        onHidden={(hiddenProjects) => {
+          setIssues({ hiddenProjects });
+        }}
       />
       {hasIssueFilters(f) && (
         <p className="hint">

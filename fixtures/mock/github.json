@@ -46,6 +46,42 @@
       "issueType": {
         "name": "Feature"
       },
+      "issueFieldValues": {
+        "nodes": [
+          {
+            "__typename": "IssueFieldSingleSelectValue",
+            "name": "High",
+            "field": {
+              "name": "Priority",
+              "options": [
+                {
+                  "name": "Urgent",
+                  "priority": 1
+                },
+                {
+                  "name": "High",
+                  "priority": 2
+                },
+                {
+                  "name": "Medium",
+                  "priority": 3
+                },
+                {
+                  "name": "Low",
+                  "priority": 4
+                }
+              ]
+            }
+          },
+          {
+            "__typename": "IssueFieldDateValue",
+            "value": "2027-01-07",
+            "field": {
+              "name": "Target date"
+            }
+          }
+        ]
+      },
       "parent": null,
       "subIssuesSummary": {
         "total": 2
@@ -107,6 +143,49 @@
       },
       "issueType": {
         "name": "Task"
+      },
+      "issueFieldValues": {
+        "nodes": [
+          {
+            "__typename": "IssueFieldSingleSelectValue",
+            "name": "Urgent",
+            "field": {
+              "name": "Priority",
+              "options": [
+                {
+                  "name": "Urgent",
+                  "priority": 1
+                },
+                {
+                  "name": "High",
+                  "priority": 2
+                },
+                {
+                  "name": "Medium",
+                  "priority": 3
+                },
+                {
+                  "name": "Low",
+                  "priority": 4
+                }
+              ]
+            }
+          },
+          {
+            "__typename": "IssueFieldNumberValue",
+            "value": 5,
+            "field": {
+              "name": "Effort"
+            }
+          },
+          {
+            "__typename": "IssueFieldDateValue",
+            "value": "2027-01-03",
+            "field": {
+              "name": "Target date"
+            }
+          }
+        ]
       },
       "parent": {
         "__typename": "Issue",
@@ -221,6 +300,9 @@
       "issueType": {
         "name": "Task"
       },
+      "issueFieldValues": {
+        "nodes": []
+      },
       "parent": {
         "__typename": "Issue",
         "number": 30,
@@ -310,6 +392,42 @@
       },
       "issueType": {
         "name": "Task"
+      },
+      "issueFieldValues": {
+        "nodes": [
+          {
+            "__typename": "IssueFieldSingleSelectValue",
+            "name": "Urgent",
+            "field": {
+              "name": "Priority",
+              "options": [
+                {
+                  "name": "Urgent",
+                  "priority": 1
+                },
+                {
+                  "name": "High",
+                  "priority": 2
+                },
+                {
+                  "name": "Medium",
+                  "priority": 3
+                },
+                {
+                  "name": "Low",
+                  "priority": 4
+                }
+              ]
+            }
+          },
+          {
+            "__typename": "IssueFieldNumberValue",
+            "value": 3,
+            "field": {
+              "name": "Effort"
+            }
+          }
+        ]
       },
       "parent": null,
       "subIssuesSummary": {
@@ -407,6 +525,42 @@
       "issueType": {
         "name": "Task"
       },
+      "issueFieldValues": {
+        "nodes": [
+          {
+            "__typename": "IssueFieldSingleSelectValue",
+            "name": "Medium",
+            "field": {
+              "name": "Priority",
+              "options": [
+                {
+                  "name": "Urgent",
+                  "priority": 1
+                },
+                {
+                  "name": "High",
+                  "priority": 2
+                },
+                {
+                  "name": "Medium",
+                  "priority": 3
+                },
+                {
+                  "name": "Low",
+                  "priority": 4
+                }
+              ]
+            }
+          },
+          {
+            "__typename": "IssueFieldNumberValue",
+            "value": 2,
+            "field": {
+              "name": "Effort"
+            }
+          }
+        ]
+      },
       "parent": {
         "__typename": "Issue",
         "number": 31,
@@ -488,6 +642,42 @@
       "issueType": {
         "name": "Task"
       },
+      "issueFieldValues": {
+        "nodes": [
+          {
+            "__typename": "IssueFieldSingleSelectValue",
+            "name": "Low",
+            "field": {
+              "name": "Priority",
+              "options": [
+                {
+                  "name": "Urgent",
+                  "priority": 1
+                },
+                {
+                  "name": "High",
+                  "priority": 2
+                },
+                {
+                  "name": "Medium",
+                  "priority": 3
+                },
+                {
+                  "name": "Low",
+                  "priority": 4
+                }
+              ]
+            }
+          },
+          {
+            "__typename": "IssueFieldNumberValue",
+            "value": 1,
+            "field": {
+              "name": "Effort"
+            }
+          }
+        ]
+      },
       "parent": {
         "__typename": "Issue",
         "number": 31,
@@ -551,6 +741,9 @@
       "status": null,
       "issueType": {
         "name": "Bug"
+      },
+      "issueFieldValues": {
+        "nodes": []
       },
       "parent": null,
       "subIssuesSummary": {

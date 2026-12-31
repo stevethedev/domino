@@ -27,7 +27,7 @@ const MAX_SUB_ISSUE_DEPTH = 8;
 
 /**
  * A JiraSource for GitHub sites: GitHub's issues and pull requests in Jira's shape (see toRaw.ts).
- * Queries are GitHub searches; there are no priorities, and no status history yet.
+ * Queries are GitHub searches; priorities come from issue fields (no site-wide list), and there's no status history yet.
  */
 export class GitHubSource implements JiraSource {
   /** Each remembered node with the number of the request that brought it. */
